@@ -19,7 +19,8 @@ import kotlin.math.roundToInt
  * Live preview in the Margins dialog: a sample page with the margins that would be added. The page stays put
  * at a fixed size (room for the largest margins on both sides); a handle on the outer edge of each margin is
  * dragged sideways to set it (10 pt steps, 0 .. [max] pt, which is 1.5 times the page's width). Near the
- * page's own width it snaps to exactly that width. Dragging anywhere on a side moves that side's handle.
+ * page's own width it snaps to exactly that width; a tap on a blue bar sets it to that width. Dragging
+ * anywhere on a side moves that side's handle.
  */
 @SuppressLint("ViewConstructor")
 class MarginPreview(context: Context, private val pageW: Float, private val pageH: Float) : View(context) {
@@ -106,6 +107,9 @@ class MarginPreview(context: Context, private val pageW: Float, private val page
     private var dragSide = 0 // -1 left, 1 right
     private var dragStartX = 0f
     private var dragStartM = 0f
+    /** The touch started on a blue bar and hasn't moved: a tap sets that margin to the page's width. */
+    private var tapOnBar = false
+    private val touchSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
@@ -118,11 +122,14 @@ class MarginPreview(context: Context, private val pageW: Float, private val page
                 val lx = pageX(s) - mL * s
                 val rx = pageX(s) + (pageW + mR) * s
                 dragSide = if (abs(e.x - lx) <= abs(e.x - rx)) -1 else 1
+                tapOnBar = abs(e.x - (if (dragSide < 0) lx else rx)) <= 24f * density
                 dragStartX = e.x
                 dragStartM = if (dragSide < 0) mL else mR
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
+                if (tapOnBar && abs(e.x - dragStartX) <= touchSlop) return true // not a drag yet
+                tapOnBar = false
                 val dx = (e.x - dragStartX) / s
                 val m = snap(dragStartM + if (dragSide < 0) -dx else dx)
                 val old = if (dragSide < 0) mL else mR
@@ -135,6 +142,12 @@ class MarginPreview(context: Context, private val pageW: Float, private val page
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (e.actionMasked == MotionEvent.ACTION_UP && tapOnBar && pageW > 0f) {
+                    performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    if (dragSide < 0) mL = pageW else mR = pageW
+                    onChange?.invoke(mL, mR)
+                }
+                tapOnBar = false
                 dragSide = 0
                 invalidate()
                 return true
