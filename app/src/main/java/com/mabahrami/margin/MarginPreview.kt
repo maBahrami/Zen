@@ -18,7 +18,8 @@ import kotlin.math.roundToInt
 /**
  * Live preview in the Margins dialog: a sample page with the margins that would be added. The page stays put
  * at a fixed size (room for the largest margins on both sides); a handle on the outer edge of each margin is
- * dragged sideways to set it (10 pt steps, 0 .. [MAX] pt). Dragging anywhere on a side moves that side's handle.
+ * dragged sideways to set it (10 pt steps, 0 .. [max] pt, which is 1.5 times the page's width). Near the
+ * page's own width it snaps to exactly that width. Dragging anywhere on a side moves that side's handle.
  */
 @SuppressLint("ViewConstructor")
 class MarginPreview(context: Context, private val pageW: Float, private val pageH: Float) : View(context) {
@@ -40,10 +41,17 @@ class MarginPreview(context: Context, private val pageW: Float, private val page
         invalidate()
     }
 
-    private fun snap(v: Float) = ((v / 10f).roundToInt() * 10f).coerceIn(0f, MAX)
+    /** The widest margin: 1.5 times the page's own width. */
+    private val max = (pageW * 1.5f).let { if (it > 0f) it else 600f }
+
+    /** 10 pt steps; within [MAGNET] of the page's width it sticks to exactly that width. */
+    private fun snap(v: Float): Float {
+        if (pageW > 0f && abs(v - pageW) <= MAGNET) return pageW
+        return ((v / 10f).roundToInt() * 10f).coerceIn(0f, max)
+    }
 
     companion object {
-        const val MAX = 600f
+        private const val MAGNET = 15f
     }
 
     fun setPaper(p: Int) {
@@ -82,13 +90,13 @@ class MarginPreview(context: Context, private val pageW: Float, private val page
         val aw = width - 2 * pad
         val ah = height - 2 * pad - labelH
         if (aw <= 0 || ah <= 0 || pageW <= 0f || pageH <= 0f) return 0f
-        return min(aw / (pageW + 2 * MAX), ah / pageH)
+        return min(aw / (pageW + 2 * max), ah / pageH)
     }
 
     /** As tall as the page needs at the width given (plus the values below it): no empty bands above and below. */
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        val s = if (pageW > 0f) (w - 2 * pad) / (pageW + 2 * MAX) else 0f
+        val s = if (pageW > 0f) (w - 2 * pad) / (pageW + 2 * max) else 0f
         val want = (pageH * s + 2 * pad + labelH).toInt()
         setMeasuredDimension(w, resolveSize(want, heightMeasureSpec))
     }
@@ -117,8 +125,13 @@ class MarginPreview(context: Context, private val pageW: Float, private val page
             MotionEvent.ACTION_MOVE -> {
                 val dx = (e.x - dragStartX) / s
                 val m = snap(dragStartM + if (dragSide < 0) -dx else dx)
-                if (dragSide < 0 && m != mL) { mL = m; invalidate(); onChange?.invoke(mL, mR) }
-                if (dragSide > 0 && m != mR) { mR = m; invalidate(); onChange?.invoke(mL, mR) }
+                val old = if (dragSide < 0) mL else mR
+                if (m != old) {
+                    // a tick when it snaps to the page's width
+                    if (m == pageW) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    if (dragSide < 0) mL = m else mR = m
+                    invalidate(); onChange?.invoke(mL, mR)
+                }
                 return true
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -174,7 +187,7 @@ class MarginPreview(context: Context, private val pageW: Float, private val page
             // its value just below the page
             val v = if (side < 0) mL else mR
             val tx = (if (side < 0) hx - 0f else hx).coerceIn(label.textSize * 2f, width - label.textSize * 2f)
-            canvas.drawText("${v.toInt()} pt", tx, y0 + h + 4f * density + labelH * 0.8f, label)
+            canvas.drawText("${v.roundToInt()} pt", tx, y0 + h + 4f * density + labelH * 0.8f, label)
         }
     }
 }

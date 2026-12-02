@@ -4984,7 +4984,7 @@ class MainActivity : ComponentActivity() {
             }
             .setNegativeButton("Cancel", null)
             .create()
-            .let { compactShow(it, 400) }
+            .let { compactShow(it, 720) } // wide enough to see the page beside margins up to 1.5 times its width
     }
 
     // ======================= save / export / share =======================
