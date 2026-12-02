@@ -79,6 +79,33 @@ class MarginPreview(context: Context, private val pageW: Float, private val page
         pathEffect = DashPathEffect(floatArrayOf(4f * density, 3f * density), 0f)
     }
     private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    /** Dashed arrows across a margin and the page when they're the same width. */
+    private val arrowLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = 0xFF0A84FF.toInt()
+        strokeWidth = 1.5f * density
+        pathEffect = DashPathEffect(floatArrayOf(5f * density, 3f * density), 0f)
+    }
+    private val arrowHead = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        color = 0xFF0A84FF.toInt()
+        strokeWidth = 1.5f * density
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    /** A dashed double arrow from [a] to [b] at height [y], with small gaps at the ends. */
+    private fun drawArrow(canvas: Canvas, a: Float, b: Float, y: Float) {
+        val gap = 3f * density
+        val l = a + gap
+        val r = b - gap
+        if (r - l < 8f * density) return
+        val hs = 5f * density
+        canvas.drawLine(l + 1f, y, r - 1f, y, arrowLine)
+        canvas.drawLine(l, y, l + hs, y - hs * 0.7f, arrowHead)
+        canvas.drawLine(l, y, l + hs, y + hs * 0.7f, arrowHead)
+        canvas.drawLine(r, y, r - hs, y - hs * 0.7f, arrowHead)
+        canvas.drawLine(r, y, r - hs, y + hs * 0.7f, arrowHead)
+    }
     private val r = RectF()
     private val handleFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF0A84FF.toInt() }
     private val handleGrip = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
@@ -191,6 +218,17 @@ class MarginPreview(context: Context, private val pageW: Float, private val page
         r.set(x0 + mL * s, y0, x0 + (mL + pageW) * s, y0 + h)
         pageBitmap?.let { canvas.drawBitmap(it, null, r, bmpPaint) }
         if (mL > 0f || mR > 0f) canvas.drawRect(r, outline)
+        // a margin as wide as the page: dashed arrows across both show they're equal
+        val eqL = pageW > 0f && mL == pageW
+        val eqR = pageW > 0f && mR == pageW
+        if (eqL || eqR) {
+            val ay = y0 + h * 0.12f
+            val px0 = x0 + mL * s
+            val px1 = px0 + pageW * s
+            drawArrow(canvas, px0, px1, ay)
+            if (eqL) drawArrow(canvas, x0, px0, ay)
+            if (eqR) drawArrow(canvas, px1, px1 + mR * s, ay)
+        }
         // the drag handles: a blue bar on the outer edge of each margin, with a white grip in the middle
         val bw = 5f * density
         val cy = y0 + h / 2f
