@@ -14,7 +14,8 @@ import java.io.InputStream
 /** Image helpers: importing photos as upright JPEGs, decoding for screen, and the in-app clipboard. */
 object Pics {
 
-    private const val MAX_IMPORT_SIDE = 3000
+    /** Larger images (like 50 MP photos) are halved until they fit; a 12 MP photo is kept at full size. */
+    private const val MAX_IMPORT_SIDE = 6000
 
     /**
      * Decodes an image (any format Android reads), applies EXIF rotation, flattens transparency
@@ -24,19 +25,38 @@ object Pics {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         (open() ?: throw IOException("can't read the image")).use { BitmapFactory.decodeStream(it, null, bounds) }
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) throw IOException("not a supported image")
-        var sample = 1
-        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_IMPORT_SIDE) sample *= 2
-        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
-        var bmp = (open() ?: throw IOException("can't read the image")).use { BitmapFactory.decodeStream(it, null, opts) }
-            ?: throw IOException("not a supported image")
         val orientation = try {
             open()?.use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) }
                 ?: ExifInterface.ORIENTATION_NORMAL
         } catch (e: Exception) {
             ExifInterface.ORIENTATION_NORMAL
         }
-        bmp = applyOrientation(bmp, orientation)
-        return saveJpeg(bmp, out)
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > MAX_IMPORT_SIDE) sample *= 2
+        // an upright JPEG that fits: its bytes are kept exactly, with no re-compression at all
+        val upright = orientation == ExifInterface.ORIENTATION_NORMAL || orientation == ExifInterface.ORIENTATION_UNDEFINED
+        if (sample == 1 && upright && bounds.outMimeType == "image/jpeg") {
+            out.parentFile?.mkdirs()
+            val tmp = File(out.parentFile, out.name + ".tmp")
+            (open() ?: throw IOException("can't read the image")).use { inp ->
+                FileOutputStream(tmp).use { o -> inp.copyTo(o, 128 * 1024); o.flush(); o.fd.sync() }
+            }
+            if (!tmp.renameTo(out)) throw IOException("can't store the image")
+            return bounds.outWidth to bounds.outHeight
+        }
+        // otherwise decoded at full size (halved only if memory runs out), turned upright and stored at high quality
+        while (true) {
+            try {
+                val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                var bmp = (open() ?: throw IOException("can't read the image")).use { BitmapFactory.decodeStream(it, null, opts) }
+                    ?: throw IOException("not a supported image")
+                bmp = applyOrientation(bmp, orientation)
+                return saveJpeg(bmp, out)
+            } catch (e: OutOfMemoryError) {
+                if (sample >= 16) throw IOException("the image is too large")
+                sample *= 2
+            }
+        }
     }
 
     /** Saves a bitmap as a JPEG (transparency flattened onto white). Returns its pixel size. */
@@ -53,7 +73,7 @@ object Pics {
         out.parentFile?.mkdirs()
         val tmp = File(out.parentFile, out.name + ".tmp")
         FileOutputStream(tmp).use {
-            if (!bmp.compress(Bitmap.CompressFormat.JPEG, 92, it)) throw IOException("can't store the image")
+            if (!bmp.compress(Bitmap.CompressFormat.JPEG, 95, it)) throw IOException("can't store the image")
             it.flush()
             it.fd.sync()
         }
@@ -86,7 +106,16 @@ object Pics {
         BitmapFactory.decodeFile(file.path, bounds)
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxSide) sample *= 2
-        BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+        var bmp: Bitmap? = null
+        while (bmp == null && sample <= 16) {
+            try {
+                bmp = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
+                    ?: break
+            } catch (e: OutOfMemoryError) {
+                sample *= 2 // short on memory: a smaller picture rather than none
+            }
+        }
+        bmp
     } catch (t: Throwable) {
         null
     }

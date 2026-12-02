@@ -5909,7 +5909,7 @@ class MainActivity : ComponentActivity() {
         val d = active ?: return
         val item = pdfView.selectedImage ?: return
         lifecycleScope.launch {
-            val bmp = withContext(Dispatchers.IO) { Pics.decodeForScreen(File(d.dir, item.file), 2048) }
+            val bmp = withContext(Dispatchers.IO) { Pics.decodeForScreen(File(d.dir, item.file), 4096) }
             if (bmp == null) {
                 toast("Couldn't load the image")
                 return@launch

@@ -45,7 +45,7 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         private const val CACHE_BYTES = 256 * 1024 * 1024
         private const val IMG_CACHE_BYTES = 96 * 1024 * 1024
         private const val MAX_BITMAP_SIDE = 4096
-        private const val IMG_SCREEN_SIDE = 2048
+        private const val IMG_SCREEN_SIDE = 4096
         private val LEVELS = floatArrayOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f, 4f, 5f, 6f)
 
         private const val MODE_NONE = 0
