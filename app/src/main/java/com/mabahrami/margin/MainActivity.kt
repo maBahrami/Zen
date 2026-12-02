@@ -127,6 +127,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var selBar: LinearLayout
     private lateinit var lockBtn: TextView
     private lateinit var layerBtn: TextView
+    /** Image menu items hidden while the image is locked. */
+    private val unlockedOnlyItems = ArrayList<View>()
     private lateinit var pressAnchor: View
     private lateinit var pagesPanel: PagesPanel
     private lateinit var pageBadge: TextView
@@ -859,20 +861,25 @@ class MainActivity : ComponentActivity() {
             setOnClickListener { onClick() }
         }
         fun sep() = divider()
+        // a locked image's menu shows only Unlock and Copy; the rest is listed in unlockedOnly
+        fun bar(v: View, unlockedOnly: Boolean = false, isSep: Boolean = false) {
+            if (isSep) selBar.addView(v, LinearLayout.LayoutParams(1, dp(22))) else selBar.addView(v)
+            if (unlockedOnly) unlockedOnlyItems.add(v)
+        }
         lockBtn = menuItem("Lock") { toggleLock() }
-        selBar.addView(lockBtn)
-        selBar.addView(sep(), LinearLayout.LayoutParams(1, dp(22)))
-        selBar.addView(menuItem("Crop") { cropSelected() })
-        selBar.addView(sep(), LinearLayout.LayoutParams(1, dp(22)))
+        bar(lockBtn)
+        bar(sep(), unlockedOnly = true, isSep = true)
+        bar(menuItem("Crop") { cropSelected() }, unlockedOnly = true)
+        bar(sep(), unlockedOnly = true, isSep = true)
         // in front of the writing or behind it
         layerBtn = menuItem("To front") { pdfView.changeSelected { it.front = !it.front }; pdfView.selectedImage?.let { updateSelBar(it) } }
-        selBar.addView(layerBtn)
-        selBar.addView(sep(), LinearLayout.LayoutParams(1, dp(22)))
-        selBar.addView(menuItem("Copy") { copySelected(cut = false) })
-        selBar.addView(sep(), LinearLayout.LayoutParams(1, dp(22)))
-        selBar.addView(menuItem("Cut") { copySelected(cut = true) })
-        selBar.addView(sep(), LinearLayout.LayoutParams(1, dp(22)))
-        selBar.addView(menuItem("Delete", 0xFFFF453A.toInt()) { pdfView.deleteSelected() })
+        bar(layerBtn, unlockedOnly = true)
+        bar(sep(), isSep = true)
+        bar(menuItem("Copy") { copySelected(cut = false) })
+        bar(sep(), unlockedOnly = true, isSep = true)
+        bar(menuItem("Cut") { copySelected(cut = true) }, unlockedOnly = true)
+        bar(sep(), unlockedOnly = true, isSep = true)
+        bar(menuItem("Delete", 0xFFFF453A.toInt()) { pdfView.deleteSelected() }, unlockedOnly = true)
         // dim "current / total" page counter, bottom right
         pageBadge = TextView(this).apply {
             textSize = 12f
@@ -5538,13 +5545,20 @@ class MainActivity : ComponentActivity() {
             return
         }
         lockBtn.text = if (item.locked) "Unlock" else "Lock"
+        val wasLocked = unlockedOnlyItems.firstOrNull()?.visibility == View.GONE
+        for (v in unlockedOnlyItems) v.visibility = if (item.locked) View.GONE else View.VISIBLE
+        // its width changed: centre it over the image again once it's measured
+        if (wasLocked != item.locked && selBar.visibility == View.VISIBLE)
+            selBar.post { placeSelBar(selRect[0], selRect[1], selRect[2], selRect[3]) }
         layerBtn.text = if (item.front) "To back" else "To front"
         popIn(selBar)
     }
 
     private fun toggleLock() {
         pdfView.changeSelected { it.locked = !it.locked }
-        if (pdfView.selectedImage?.locked == true) pdfView.clearSelection()
+        val sel = pdfView.selectedImage
+        if (sel?.locked == true) pdfView.clearSelection()
+        else updateSelBar(sel) // unlocked: the full menu
     }
 
     private fun copySelected(cut: Boolean) {
