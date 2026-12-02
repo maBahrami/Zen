@@ -1039,7 +1039,7 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         mode = MODE_LASSO
     }
 
-    /** Lasso closed: select strokes mostly inside the loop and images whose centre is inside. */
+    /** Lasso closed: select only strokes and images that lie wholly inside the loop. */
     private fun finishLasso() {
         val page = lassoPage
         mode = MODE_NONE
@@ -1054,12 +1054,13 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         val strokes = ArrayList<Stroke>()
         for (st in page.strokes) {
             val n = st.pts.size / 2
-            var inside = 0
-            for (k in 0 until n) if (insideLasso(st.pts[2 * k], st.pts[2 * k + 1])) inside++
-            if (n > 0 && inside * 2 >= n) strokes.add(st)
+            if (n > 0 && (0 until n).all { k -> insideLasso(st.pts[2 * k], st.pts[2 * k + 1]) }) strokes.add(st)
         }
         // a locked image stays put: the lasso only takes the writing on it
-        val images = page.images.filter { !it.locked && insideLasso(it.x + it.w / 2f, it.y + it.h / 2f) }
+        val images = page.images.filter {
+            !it.locked && insideLasso(it.x, it.y) && insideLasso(it.x + it.w, it.y) &&
+                insideLasso(it.x, it.y + it.h) && insideLasso(it.x + it.w, it.y + it.h)
+        }
         lassoSize = 0
         if (strokes.isEmpty() && images.isEmpty()) {
             clearLasso(); return
