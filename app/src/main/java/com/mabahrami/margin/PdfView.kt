@@ -1058,7 +1058,8 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
             for (k in 0 until n) if (insideLasso(st.pts[2 * k], st.pts[2 * k + 1])) inside++
             if (n > 0 && inside * 2 >= n) strokes.add(st)
         }
-        val images = page.images.filter { insideLasso(it.x + it.w / 2f, it.y + it.h / 2f) }
+        // a locked image stays put: the lasso only takes the writing on it
+        val images = page.images.filter { !it.locked && insideLasso(it.x + it.w / 2f, it.y + it.h / 2f) }
         lassoSize = 0
         if (strokes.isEmpty() && images.isEmpty()) {
             clearLasso(); return
