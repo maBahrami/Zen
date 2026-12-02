@@ -2847,47 +2847,65 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         return best
     }
 
+    /** The view a double tap last fitted (page or margin), so the next double tap knows to show the whole page. */
+    private var fitPage = -1
+    private var fitScale = 0f
+    private var fitTx = 0f
+    private var fitShift = 0f
+
     /**
-     * Double tap: the page's own width (no margins) fills the screen, centred, and the tapped height stays put.
-     * If the page is already shown that way, the whole page with its margins is shown instead.
-     * A tap in a side margin does the same with that margin.
+     * Double tap on the page: its own width (no margins) fills the screen. On a side margin: that margin fills
+     * the screen. The tapped height stays put. A double tap while either is shown: the whole page with its margins.
      */
     private fun onDoubleTap(d: Doc, x: Float, y: Float) {
         if (d.pageCount == 0 || width <= 0 || tops.isEmpty()) return
         if (d.zoomLocked) { onZoomLocked?.invoke(); return }
         val i = pageNear(d, (y - d.ty) / d.scale)
         val pw = d.pages[i].w.toFloat()
-        if (pw <= 0f) return
-        // a tap in a side margin: that margin fills the screen (again: the whole page with its margins)
-        val ml = mlOf(d, i)
-        val mr = d.rightOf(d.pages[i])
-        val rx = (x - d.tx) / d.scale - pl(i)
-        val mStart = if (ml > 0f && rx < ml) 0f else if (mr > 0f && rx > ml + pw) ml + pw else -1f
-        if (mStart >= 0f) {
-            val mw = if (mStart == 0f) ml else mr
-            val ms = ((width - 2 * edgePx) / mw).coerceIn(minScale(), MAX_SCALE)
-            val mx = d.tx + (pl(i) + mStart + mw / 2f) * d.scale
-            if (abs(d.scale - ms) <= ms * 0.02f && abs(mx - width / 2f) <= edgePx) {
-                fitWholePage(d, i)
-                return
-            }
-            if (i in shifts.indices) shifts[i] = 0f
-            val mcx = lefts[i] + mStart + mw / 2f
-            animateView(d, ms, width / 2f - mcx * ms, y - (y - d.ty) / d.scale * ms)
-            return
-        }
-        // a little room on each side, so the + beside the page (margin settings) stays on screen
-        val side = sidePlusOff + 16f * density
-        val ns = ((width - 2 * side) / pw).coerceIn(minScale(), MAX_SCALE)
-        val cx = lefts[i] + mlOf(d, i) + pw / 2f
-        // already fitted to the width (same zoom, page centred): show the whole page
-        val sx = d.tx + (pl(i) + mlOf(d, i) + pw / 2f) * d.scale
-        if (abs(d.scale - ns) <= ns * 0.02f && abs(sx - width / 2f) <= edgePx) {
+        if (pw <= 0f || i !in shifts.indices) return
+        // still showing what the last double tap fitted: the whole page
+        if (i == fitPage && abs(d.scale - fitScale) <= fitScale * 0.02f && abs(d.tx - fitTx) <= edgePx &&
+            abs(shifts[i] - fitShift) * d.scale <= edgePx) {
+            fitPage = -1
             fitWholePage(d, i)
             return
         }
-        if (i in shifts.indices) shifts[i] = 0f
-        animateView(d, ns, width / 2f - cx * ns, y - (y - d.ty) / d.scale * ns)
+        val ml = mlOf(d, i)
+        val mr = d.rightOf(d.pages[i])
+        val rx = (x - d.tx) / d.scale - pl(i)
+        val left = ml > 0f && rx < ml
+        val right = !left && mr > 0f && rx > ml + pw
+        val ns: Float
+        val wantTx: Float
+        val regionStart: Float
+        val regionW: Float
+        if (left || right) {
+            regionW = if (left) ml else mr
+            regionStart = if (left) 0f else ml + pw
+            ns = ((width - 2 * edgePx) / regionW).coerceIn(minScale(), MAX_SCALE)
+            // the view goes as far to that side as it can; the page slides the rest of the way
+            wantTx = if (left) edgePx else width - contentW * ns - edgePx
+        } else {
+            // a little room on each side, so the < > beside the page (margin settings) stay on screen
+            val side = sidePlusOff + 16f * density
+            regionW = pw
+            regionStart = ml
+            ns = ((width - 2 * side) / pw).coerceIn(minScale(), MAX_SCALE)
+            wantTx = width / 2f - (lefts[i] + ml + pw / 2f) * ns
+        }
+        val wantTy = y - (y - d.ty) / d.scale * ns
+        // where the view ends up (within its limits), and how far the page must slide to centre the region
+        val s0 = d.scale; val x0 = d.tx; val y0 = d.ty; val sh0 = shifts[i]
+        d.scale = ns; d.tx = wantTx; d.ty = wantTy
+        clamp(d)
+        val tx1 = d.tx
+        shifts[i] = 0f
+        var sh = (width / 2f - tx1) / ns - (lefts[i] + regionStart + regionW / 2f)
+        slideLimits(d, i, slideRange)
+        sh = sh.coerceIn(slideRange[0], slideRange[1])
+        d.scale = s0; d.tx = x0; d.ty = y0; shifts[i] = sh0
+        fitPage = i; fitScale = ns; fitTx = tx1; fitShift = sh
+        animateView(d, ns, tx1, wantTy, i, sh)
     }
 
     /** The whole page [i] with its margins fits on screen, centred. */
@@ -2896,15 +2914,15 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         val ph = d.pages[i].h.toFloat()
         val availH = height - topPx - edgePx
         if (fw <= 0f || ph <= 0f || availH <= 0f) return
-        if (i in shifts.indices) shifts[i] = 0f
         val ns = min((width - 2 * edgePx) / fw, availH / ph).coerceIn(minScale(), MAX_SCALE)
         val cx = lefts[i] + fw / 2f
         val cy = tops[i] + ph / 2f
-        animateView(d, ns, width / 2f - cx * ns, topPx + availH / 2f - cy * ns)
+        animateView(d, ns, width / 2f - cx * ns, topPx + availH / 2f - cy * ns, i, 0f)
     }
 
     /** Smoothly moves the view to zoom [ns] at offset ([ntx], [nty]) (kept within the usual limits). */
-    private fun animateView(d: Doc, ns: Float, ntx: Float, nty: Float) {
+    /** [slide]: page whose sideways slide moves to [slideTo] at the same time (-1: none). */
+    private fun animateView(d: Doc, ns: Float, ntx: Float, nty: Float, slide: Int = -1, slideTo: Float = 0f) {
         cancelZoomAnim()
         scroller.forceFinished(true)
         flinging = false
@@ -2913,7 +2931,10 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         clamp(d)
         val s1 = d.scale; val x1 = d.tx; val y1 = d.ty
         d.scale = s0; d.tx = x0; d.ty = y0
-        if (abs(s1 - s0) < 1e-4f && abs(x1 - x0) < 0.5f && abs(y1 - y0) < 0.5f) return
+        val sl = if (slide in shifts.indices) slide else -1
+        val sh0 = if (sl >= 0) shifts[sl] else 0f
+        if (abs(s1 - s0) < 1e-4f && abs(x1 - x0) < 0.5f && abs(y1 - y0) < 0.5f && (sl < 0 || abs(slideTo - sh0) * s1 < 0.5f)) return
+        if (sl >= 0) slidePage = sl // kept while it animates
         // move the document point at the screen centre in a straight line while the zoom changes evenly
         val hw = width / 2f
         val hh = height / 2f
@@ -2932,6 +2953,7 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
             d.scale = s
             d.tx = if (t >= 1f) x1 else hw - cx * s
             d.ty = if (t >= 1f) y1 else hh - cy * s
+            if (sl >= 0 && sl < shifts.size) shifts[sl] = sh0 + (slideTo - sh0) * t
             invalidate()
         }
         anim.addListener(object : android.animation.AnimatorListenerAdapter() {
