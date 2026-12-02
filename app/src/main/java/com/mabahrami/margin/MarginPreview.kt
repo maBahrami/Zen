@@ -45,14 +45,18 @@ class MarginPreview(context: Context, private val pageW: Float, private val page
     /** The widest margin: 1.5 times the page's own width. */
     private val max = (pageW * 1.5f).let { if (it > 0f) it else 600f }
 
-    /** 10 pt steps; within [MAGNET] of the page's width it sticks to exactly that width. */
-    private fun snap(v: Float): Float {
-        if (pageW > 0f && abs(v - pageW) <= MAGNET) return pageW
+    /**
+     * 10 pt steps; within [MAGNET] of the page's width it sticks to exactly that width, and once stuck
+     * ([stuck]) it only lets go past [ESCAPE].
+     */
+    private fun snap(v: Float, stuck: Boolean = false): Float {
+        if (pageW > 0f && abs(v - pageW) <= (if (stuck) ESCAPE else MAGNET)) return pageW
         return ((v / 10f).roundToInt() * 10f).coerceIn(0f, max)
     }
 
     companion object {
         private const val MAGNET = 15f
+        private const val ESCAPE = 50f
     }
 
     fun setPaper(p: Int) {
@@ -131,8 +135,8 @@ class MarginPreview(context: Context, private val pageW: Float, private val page
                 if (tapOnBar && abs(e.x - dragStartX) <= touchSlop) return true // not a drag yet
                 tapOnBar = false
                 val dx = (e.x - dragStartX) / s
-                val m = snap(dragStartM + if (dragSide < 0) -dx else dx)
                 val old = if (dragSide < 0) mL else mR
+                val m = snap(dragStartM + if (dragSide < 0) -dx else dx, stuck = old == pageW)
                 if (m != old) {
                     // a tick when it snaps to the page's width
                     if (m == pageW) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
