@@ -2850,6 +2850,7 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
     /**
      * Double tap: the page's own width (no margins) fills the screen, centred, and the tapped height stays put.
      * If the page is already shown that way, the whole page with its margins is shown instead.
+     * A tap in a side margin does the same with that margin.
      */
     private fun onDoubleTap(d: Doc, x: Float, y: Float) {
         if (d.pageCount == 0 || width <= 0 || tops.isEmpty()) return
@@ -2857,6 +2858,24 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         val i = pageNear(d, (y - d.ty) / d.scale)
         val pw = d.pages[i].w.toFloat()
         if (pw <= 0f) return
+        // a tap in a side margin: that margin fills the screen (again: the whole page with its margins)
+        val ml = mlOf(d, i)
+        val mr = d.rightOf(d.pages[i])
+        val rx = (x - d.tx) / d.scale - pl(i)
+        val mStart = if (ml > 0f && rx < ml) 0f else if (mr > 0f && rx > ml + pw) ml + pw else -1f
+        if (mStart >= 0f) {
+            val mw = if (mStart == 0f) ml else mr
+            val ms = ((width - 2 * edgePx) / mw).coerceIn(minScale(), MAX_SCALE)
+            val mx = d.tx + (pl(i) + mStart + mw / 2f) * d.scale
+            if (abs(d.scale - ms) <= ms * 0.02f && abs(mx - width / 2f) <= edgePx) {
+                fitWholePage(d, i)
+                return
+            }
+            if (i in shifts.indices) shifts[i] = 0f
+            val mcx = lefts[i] + mStart + mw / 2f
+            animateView(d, ms, width / 2f - mcx * ms, y - (y - d.ty) / d.scale * ms)
+            return
+        }
         // a little room on each side, so the + beside the page (margin settings) stays on screen
         val side = sidePlusOff + 16f * density
         val ns = ((width - 2 * side) / pw).coerceIn(minScale(), MAX_SCALE)
