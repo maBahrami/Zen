@@ -3800,6 +3800,29 @@ class MainActivity : ComponentActivity() {
         return d1 / d0
     }
 
+    // ---- double tap with 4 or 5 fingers: save in place ----
+    private var touchDownAt = 0L
+    private var maxFingers = 0
+    private var fingersMoved = false
+    private var lastMultiTapAt = 0L
+
+    /** All fingers up: a quick tap with 4+ fingers; two of them in a row save the file in place. */
+    private fun multiTap(ev: MotionEvent) {
+        val quick = ev.eventTime - touchDownAt < 350
+        if (maxFingers < 4 || fingersMoved || swipeSwitched || !quick) {
+            lastMultiTapAt = 0L
+            return
+        }
+        if (ev.eventTime - lastMultiTapAt < 450) {
+            lastMultiTapAt = 0L
+            window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            val d = active ?: return
+            val target = d.saveUri ?: d.originUri
+            if (target != null) writeDoc(d, Uri.parse(target), isSave = true, fromPicker = false)
+            else showSaveDialog(d) // nowhere to save back to yet: the Save window
+        } else lastMultiTapAt = ev.eventTime
+    }
+
     /** This swipe went up and opened the overview (not a slide). */
     private var swipeUp = false
 
@@ -4008,12 +4031,16 @@ class MainActivity : ComponentActivity() {
             MotionEvent.ACTION_DOWN -> {
                 swiping = false
                 swipeStart.clear()
+                touchDownAt = ev.eventTime
+                maxFingers = 1
+                fingersMoved = false
                 swipeStart.put(ev.getPointerId(0), rawOf(ev, 0))
                 return false
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 val k = ev.actionIndex
                 swipeStart.put(ev.getPointerId(k), rawOf(ev, k))
+                maxFingers = maxOf(maxFingers, fingers(ev))
                 if (!swiping && overviewView == null && fingers(ev) >= 3 && !hasPen(ev) && docs.isNotEmpty()) {
                     swiping = true
                     swipeSwitched = false
@@ -4041,6 +4068,7 @@ class MainActivity : ComponentActivity() {
                 if (n < 3) return true // a finger was lifted: hold where it is
                 val dx = sx / n
                 val dy = sy / n
+                if (kotlin.math.hypot(dx, dy) > dp(20)) fingersMoved = true
                 if (!swipeSwitched) {
                     val spread = pinchSpread(ev)
                     if (spread != null && homeView == null && (spread < 0.7f || spread > 1.4f)) {
@@ -4085,6 +4113,7 @@ class MainActivity : ComponentActivity() {
                 swipeStart.clear()
                 if (swiping) {
                     swiping = false
+                    if (ev.actionMasked == MotionEvent.ACTION_UP) multiTap(ev)
                     if (swipeSwitched && !swipeUp) slideEnd(ev.actionMasked == MotionEvent.ACTION_UP)
                     swipeUp = false
                     return true
