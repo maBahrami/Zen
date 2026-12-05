@@ -3800,6 +3800,9 @@ class MainActivity : ComponentActivity() {
         return d1 / d0
     }
 
+    /** When the last finger landed (fingers rarely land together, so switching files waits for them). */
+    private var lastFingerDownAt = 0L
+
     // ---- double tap with 4 or 5 fingers: save in place ----
     private var touchDownAt = 0L
     private var maxFingers = 0
@@ -4041,6 +4044,7 @@ class MainActivity : ComponentActivity() {
                 val k = ev.actionIndex
                 swipeStart.put(ev.getPointerId(k), rawOf(ev, k))
                 maxFingers = maxOf(maxFingers, fingers(ev))
+                lastFingerDownAt = ev.eventTime
                 if (!swiping && overviewView == null && fingers(ev) >= 3 && !hasPen(ev) && docs.isNotEmpty()) {
                     swiping = true
                     swipeSwitched = false
@@ -4097,8 +4101,11 @@ class MainActivity : ComponentActivity() {
                         swipeSwitched = true
                         swipeUp = true
                         showOverview()
-                    } else if (fingers(ev) in 3..4 && kotlin.math.abs(dx) > dp(16) && kotlin.math.abs(dx) > 1.2f * kotlin.math.abs(dy)) {
-                        // switching files: three or four fingers
+                    } else if (fingers(ev) in 3..4 && ev.eventTime - lastFingerDownAt > 150 &&
+                        (spread == null || spread in 0.85f..1.18f) &&
+                        kotlin.math.abs(dx) > dp(32) && kotlin.math.abs(dx) > 1.2f * kotlin.math.abs(dy)) {
+                        // switching files: three or four fingers that have all landed, moving together
+                        // (not spreading or closing, which is a pinch)
                         swipeSwitched = true
                         slideStart(if (dx < 0) 1 else -1, dx)
                     }
