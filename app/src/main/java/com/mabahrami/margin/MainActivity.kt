@@ -3762,9 +3762,9 @@ class MainActivity : ComponentActivity() {
         if (units.isEmpty() || stage.width <= 0) return
         window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
         val sw = stage.width.toFloat()
-        // one row, five cards across the screen; more are reached by sliding the row
+        // one row, four cards across the screen; more are reached by sliding the row
         val gap = dp(20)
-        val cardW = ((sw - gap * 6) / 5).toInt()
+        val cardW = ((sw - gap * 5) / 4).toInt()
         val aspect = if (row.width > 0) row.height.toFloat() / row.width else 0.65f
         val imgH = (cardW * aspect).toInt()
 
@@ -3784,7 +3784,7 @@ class MainActivity : ComponentActivity() {
         }
         val line = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER // fewer than five: centred
+            gravity = Gravity.CENTER // fewer than four: centred
             setPadding(gap, 0, gap, 0)
             isClickable = true
             setOnClickListener { close(-1) }
