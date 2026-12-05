@@ -3812,7 +3812,7 @@ class MainActivity : ComponentActivity() {
     private var fingersMoved = false
     private var lastMultiTapAt = 0L
 
-    /** Five fingers held still for 2 seconds: save the file in place. */
+    /** Five fingers held still for 1.2 seconds: save the file in place. */
     private val saveHold = Runnable {
         saveHoldPosted = false
         if (!swiping || fingersMoved || swipeSwitched) return@Runnable
@@ -4154,11 +4154,11 @@ class MainActivity : ComponentActivity() {
                 swipeStart.put(ev.getPointerId(k), rawOf(ev, k))
                 maxFingers = maxOf(maxFingers, fingers(ev))
                 lastFingerDownAt = ev.eventTime
-                // five fingers down together: held still for 2 seconds, it saves
+                // five fingers down together: held still for 1.2 seconds, it saves
                 cancelSaveHold()
                 if (fingers(ev) == 5) {
                     saveHoldPosted = true
-                    window.decorView.postDelayed(saveHold, 2000)
+                    window.decorView.postDelayed(saveHold, 1200)
                 }
                 if (!swiping && overviewView == null && fingers(ev) >= 3 && !hasPen(ev) && docs.isNotEmpty()) {
                     swiping = true
