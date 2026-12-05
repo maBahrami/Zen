@@ -4077,6 +4077,7 @@ class MainActivity : ComponentActivity() {
 
     private fun slideStart(dir: Int, dx: Float) {
         slideAnim?.end()
+        edgeHoldFired = false
         val row = paneRowView ?: return
         val stage = row.parent as? ViewGroup ?: return
         slideDir = dir
@@ -4120,14 +4121,35 @@ class MainActivity : ComponentActivity() {
             shot.translationX = d.coerceIn(-w, w)
             row.translationX = slideDir * (w + slideGap()) + d
         } else {
-            // nothing that way: it gives a little and springs back
+            // nothing that way: it gives a little and springs back; pulled and held there, it offers a new note
             row.translationX = d * 0.25f
+            if (kotlin.math.abs(d) > dp(90)) {
+                if (!edgeHoldPosted && !edgeHoldFired) {
+                    edgeHoldPosted = true
+                    row.postDelayed(edgeHold, 500)
+                }
+            } else if (edgeHoldPosted) {
+                edgeHoldPosted = false
+                row.removeCallbacks(edgeHold)
+            }
         }
+    }
+
+    /** Held past the first or last file: the New note window (once per swipe). */
+    private var edgeHoldPosted = false
+    private var edgeHoldFired = false
+    private val edgeHold = Runnable {
+        edgeHoldPosted = false
+        if (!swiping || slideShot != null || edgeHoldFired) return@Runnable
+        edgeHoldFired = true
+        window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        askNewNote()
     }
 
     /** Fingers lifted: finishes the switch if moved far or fast enough, otherwise slides back. */
     private fun slideEnd(lifted: Boolean) {
         val row = paneRowView ?: return
+        if (edgeHoldPosted) { edgeHoldPosted = false; row.removeCallbacks(edgeHold) }
         val w = row.width.toFloat()
         val dt = (slideLastT - slidePrevT).coerceAtLeast(1L)
         val speed = (slideD - slidePrevD) / dt * 1000f // px per second, towards the left when negative
