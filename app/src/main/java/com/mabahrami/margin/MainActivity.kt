@@ -3800,6 +3800,9 @@ class MainActivity : ComponentActivity() {
         return d1 / d0
     }
 
+    /** When the last finger landed (fingers rarely land together; switching waits until they have). */
+    private var lastFingerDownAt = 0L
+
     /** This swipe went up and opened the overview (not a slide). */
     private var swipeUp = false
 
@@ -4014,6 +4017,13 @@ class MainActivity : ComponentActivity() {
             MotionEvent.ACTION_POINTER_DOWN -> {
                 val k = ev.actionIndex
                 swipeStart.put(ev.getPointerId(k), rawOf(ev, k))
+                lastFingerDownAt = ev.eventTime
+                // a fourth finger landing late: switching files is for exactly three, so the slide goes back
+                if (swiping && swipeSwitched && !swipeUp && fingers(ev) > 3) {
+                    slideEnd(false)
+                    swipeUp = true // nothing else for the rest of this touch
+                    return true
+                }
                 if (!swiping && overviewView == null && fingers(ev) >= 3 && !hasPen(ev) && docs.isNotEmpty()) {
                     swiping = true
                     swipeSwitched = false
@@ -4069,7 +4079,7 @@ class MainActivity : ComponentActivity() {
                         swipeSwitched = true
                         swipeUp = true
                         showOverview()
-                    } else if (fingers(ev) == 3 && kotlin.math.abs(dx) > dp(16) && kotlin.math.abs(dx) > 1.2f * kotlin.math.abs(dy)) {
+                    } else if (fingers(ev) == 3 && ev.eventTime - lastFingerDownAt > 120 && kotlin.math.abs(dx) > dp(16) && kotlin.math.abs(dx) > 1.2f * kotlin.math.abs(dy)) {
                         // switching files: exactly three fingers
                         swipeSwitched = true
                         slideStart(if (dx < 0) 1 else -1, dx)
