@@ -3774,6 +3774,32 @@ class MainActivity : ComponentActivity() {
         cover.animate().alpha(0f).setDuration(200).withEndAction { (cover.parent as? ViewGroup)?.removeView(cover) }.start()
     }
 
+    /**
+     * How far apart the fingers are now compared with when they joined (mean distance from their centre),
+     * or null while the fingers are too close together to tell.
+     */
+    private fun pinchSpread(ev: MotionEvent): Float? {
+        var cx0 = 0f; var cy0 = 0f; var cx1 = 0f; var cy1 = 0f; var n = 0
+        for (i in 0 until ev.pointerCount) {
+            if (ev.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER) continue
+            val st = swipeStart.get(ev.getPointerId(i)) ?: continue
+            val r = rawOf(ev, i)
+            cx0 += st[0]; cy0 += st[1]; cx1 += r[0]; cy1 += r[1]; n++
+        }
+        if (n < 3) return null
+        cx0 /= n; cy0 /= n; cx1 /= n; cy1 /= n
+        var d0 = 0f; var d1 = 0f
+        for (i in 0 until ev.pointerCount) {
+            if (ev.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER) continue
+            val st = swipeStart.get(ev.getPointerId(i)) ?: continue
+            val r = rawOf(ev, i)
+            d0 += kotlin.math.hypot(st[0] - cx0, st[1] - cy0)
+            d1 += kotlin.math.hypot(r[0] - cx1, r[1] - cy1)
+        }
+        if (d0 / n < dp(20)) return null
+        return d1 / d0
+    }
+
     /** This swipe went up and opened the overview (not a slide). */
     private var swipeUp = false
 
@@ -4016,7 +4042,17 @@ class MainActivity : ComponentActivity() {
                 val dx = sx / n
                 val dy = sy / n
                 if (!swipeSwitched) {
-                    if (dy > dp(60) && dy > 1.5f * kotlin.math.abs(dx)) {
+                    val spread = pinchSpread(ev)
+                    if (spread != null && homeView == null && (spread < 0.7f || spread > 1.4f)) {
+                        // pinch in: one step further into focus mode; pinch out: one step back
+                        swipeSwitched = true
+                        swipeUp = true
+                        val to = (focusLevel + if (spread < 1f) 1 else -1).coerceIn(0, 2)
+                        if (to != focusLevel) {
+                            window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            setFocusLevel(to)
+                        }
+                    } else if (dy > dp(60) && dy > 1.5f * kotlin.math.abs(dx)) {
                         // a swipe down: Zen's home, with only Open / New and the open files
                         swipeSwitched = true
                         swipeUp = true
