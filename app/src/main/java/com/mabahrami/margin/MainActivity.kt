@@ -3812,22 +3812,25 @@ class MainActivity : ComponentActivity() {
     private var fingersMoved = false
     private var lastMultiTapAt = 0L
 
-    /** All fingers up: a quick tap with 4+ fingers; two of them in a row save the file in place. */
-    private fun multiTap(ev: MotionEvent) {
-        val quick = ev.eventTime - touchDownAt < 350
-        val tap = !fingersMoved && !swipeSwitched && quick && maxFingers >= 4
-        if (!tap) {
-            lastMultiTapAt = 0L
-            return
+    /** Five fingers held still for 2 seconds: save the file in place. */
+    private val saveHold = Runnable {
+        saveHoldPosted = false
+        if (!swiping || fingersMoved || swipeSwitched) return@Runnable
+        swipeSwitched = true // nothing else for the rest of this touch
+        swipeUp = true
+        window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        val d = active ?: return@Runnable
+        val target = d.saveUri ?: d.originUri
+        if (target != null) writeDoc(d, Uri.parse(target), isSave = true, fromPicker = false)
+        else showSaveDialog(d) // nowhere to save back to yet: the Save window
+    }
+    private var saveHoldPosted = false
+
+    private fun cancelSaveHold() {
+        if (saveHoldPosted) {
+            saveHoldPosted = false
+            window.decorView.removeCallbacks(saveHold)
         }
-        if (ev.eventTime - lastMultiTapAt < 450) {
-            lastMultiTapAt = 0L
-            window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-            val d = active ?: return
-            val target = d.saveUri ?: d.originUri
-            if (target != null) writeDoc(d, Uri.parse(target), isSave = true, fromPicker = false)
-            else showSaveDialog(d) // nowhere to save back to yet: the Save window
-        } else lastMultiTapAt = ev.eventTime
     }
 
     // ---- double tap with two fingers: focus mode on / off ----
@@ -4151,6 +4154,12 @@ class MainActivity : ComponentActivity() {
                 swipeStart.put(ev.getPointerId(k), rawOf(ev, k))
                 maxFingers = maxOf(maxFingers, fingers(ev))
                 lastFingerDownAt = ev.eventTime
+                // five fingers down together: held still for 2 seconds, it saves
+                cancelSaveHold()
+                if (fingers(ev) == 5) {
+                    saveHoldPosted = true
+                    window.decorView.postDelayed(saveHold, 2000)
+                }
                 if (!swiping && overviewView == null && fingers(ev) >= 3 && !hasPen(ev) && docs.isNotEmpty()) {
                     swiping = true
                     swipeSwitched = false
@@ -4187,7 +4196,7 @@ class MainActivity : ComponentActivity() {
                 if (n < 3) return true // a finger was lifted: hold where it is
                 val dx = sx / n
                 val dy = sy / n
-                if (kotlin.math.hypot(dx, dy) > dp(20)) fingersMoved = true
+                if (kotlin.math.hypot(dx, dy) > dp(20)) { fingersMoved = true; cancelSaveHold() }
                 if (!swipeSwitched) {
                     val spread = pinchSpread(ev)
                     if (dy > dp(60) && dy > 1.5f * kotlin.math.abs(dx)) {
@@ -4219,6 +4228,7 @@ class MainActivity : ComponentActivity() {
                 return true
             }
             MotionEvent.ACTION_POINTER_UP -> {
+                cancelSaveHold() // a finger lifted: not a five-finger hold
                 swipeStart.remove(ev.getPointerId(ev.actionIndex))
                 return swiping
             }
@@ -4227,7 +4237,7 @@ class MainActivity : ComponentActivity() {
                 if (!swiping && ev.actionMasked == MotionEvent.ACTION_UP) twoFingerTap(ev)
                 if (swiping) {
                     swiping = false
-                    if (ev.actionMasked == MotionEvent.ACTION_UP) multiTap(ev)
+                    cancelSaveHold()
                     if (swipeSwitched && !swipeUp) slideEnd(ev.actionMasked == MotionEvent.ACTION_UP)
                     swipeUp = false
                     return true
