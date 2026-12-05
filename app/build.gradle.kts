@@ -11,8 +11,8 @@ android {
         applicationId = "com.mabahrami.margin"
         minSdk = 30
         targetSdk = 34
-        versionCode = 20
-        versionName = "1.5"
+        versionCode = 21
+        versionName = "1.6"
     }
 
     buildTypes {

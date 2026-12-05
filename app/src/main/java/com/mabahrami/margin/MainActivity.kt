@@ -3711,7 +3711,115 @@ class MainActivity : ComponentActivity() {
             lastTouchX = ev.rawX
             lastTouchY = ev.rawY
         }
+        if (tabSwipe(ev)) return true
         return super.dispatchTouchEvent(ev)
+    }
+
+    // ---------------- 3 or 4 finger swipe: the next / previous open file ----------------
+
+    /** A swipe with 3+ fingers is under way: the pages got a cancel and see nothing until all fingers are up. */
+    private var swiping = false
+    /** This swipe already switched files (one switch per swipe). */
+    private var swipeSwitched = false
+    /** Where each finger was when it joined the swipe (raw px), by pointer id. */
+    private val swipeStart = android.util.SparseArray<FloatArray>()
+
+    private fun fingers(ev: MotionEvent, skip: Int = -1): Int {
+        var n = 0
+        for (k in 0 until ev.pointerCount) if (k != skip && ev.getToolType(k) == MotionEvent.TOOL_TYPE_FINGER) n++
+        return n
+    }
+
+    private fun hasPen(ev: MotionEvent): Boolean {
+        for (k in 0 until ev.pointerCount) {
+            val t = ev.getToolType(k)
+            if (t == MotionEvent.TOOL_TYPE_STYLUS || t == MotionEvent.TOOL_TYPE_ERASER) return true
+        }
+        return false
+    }
+
+    /** Raw screen position of pointer [k] (rawX/rawY only cover the first one). */
+    private fun rawOf(ev: MotionEvent, k: Int): FloatArray {
+        val ox = ev.rawX - ev.x
+        val oy = ev.rawY - ev.y
+        return floatArrayOf(ev.getX(k) + ox, ev.getY(k) + oy)
+    }
+
+    /**
+     * Three or four fingers moved together sideways: left shows the next open file, right the previous one, in the
+     * tabs' order (a side-by-side pair counts as one). Returns true while the swipe owns the touches.
+     */
+    private fun tabSwipe(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                swiping = false
+                swipeStart.clear()
+                swipeStart.put(ev.getPointerId(0), rawOf(ev, 0))
+                return false
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> {
+                val k = ev.actionIndex
+                swipeStart.put(ev.getPointerId(k), rawOf(ev, k))
+                if (!swiping && fingers(ev) >= 3 && !hasPen(ev) && docs.size > 1) {
+                    swiping = true
+                    swipeSwitched = false
+                    // the fingers start counting from here
+                    for (i in 0 until ev.pointerCount) swipeStart.put(ev.getPointerId(i), rawOf(ev, i))
+                    // whatever the pages were doing with the first fingers (pinch, ink) stops
+                    val c = MotionEvent.obtain(ev)
+                    c.action = MotionEvent.ACTION_CANCEL
+                    super.dispatchTouchEvent(c)
+                    c.recycle()
+                    return true
+                }
+                return swiping
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (!swiping) return false
+                if (swipeSwitched) return true
+                var sx = 0f; var sy = 0f; var n = 0
+                for (i in 0 until ev.pointerCount) {
+                    if (ev.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER) continue
+                    val st = swipeStart.get(ev.getPointerId(i)) ?: continue
+                    val r = rawOf(ev, i)
+                    sx += r[0] - st[0]; sy += r[1] - st[1]; n++
+                }
+                if (n < 3) return true
+                val dx = sx / n
+                val dy = sy / n
+                if (kotlin.math.abs(dx) > dp(90) && kotlin.math.abs(dx) > 1.5f * kotlin.math.abs(dy)) {
+                    swipeSwitched = true
+                    switchFile(if (dx < 0) 1 else -1)
+                }
+                return true
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                swipeStart.remove(ev.getPointerId(ev.actionIndex))
+                return swiping
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                swipeStart.clear()
+                if (swiping) {
+                    swiping = false
+                    return true
+                }
+                return false
+            }
+        }
+        return swiping
+    }
+
+    /** Shows the next ([step] = 1) or previous (-1) open file without changing the tabs' order; stops at the ends. */
+    private fun switchFile(step: Int) {
+        val units = tabUnits()
+        if (units.size < 2) return
+        val cur = units.indexOfFirst { u -> u.any { it === active } }
+        val next = units.getOrNull((if (cur < 0) 0 else cur) + step) ?: run {
+            window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) // already at the end
+            return
+        }
+        window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        activate(next[0]) // a pair opens side by side
     }
 
     /**
