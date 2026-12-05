@@ -2595,6 +2595,7 @@ class MainActivity : ComponentActivity() {
      */
     private fun activate(d: Doc) {
         val before = active
+        if (d !== before) captureShot() // a small picture of the file being left, for the overview
         if (inPair(d)) {
             showPair(d)
         } else {
@@ -3142,6 +3143,7 @@ class MainActivity : ComponentActivity() {
             ungroup(p, keep = if (p.left === d) p.right else p.left)
         }
         d.closed = true
+        docShots.remove(d.id)?.recycle()
         paneA.forgetDoc(d) // its pages leave the caches right away
         paneB.forgetDoc(d)
         searchTexts.keys.removeIf { it.startsWith(d.id + "/") }
@@ -3718,6 +3720,145 @@ class MainActivity : ComponentActivity() {
 
     // ---------------- 3 or 4 finger swipe: the next / previous open file ----------------
 
+    /** This swipe went up and opened the overview (not a slide). */
+    private var swipeUp = false
+
+    // ---- overview (full focus mode, swipe up with 3+ fingers): every open file as a card, like on a Mac ----
+
+    /** Small pictures of each file (or side-by-side pair, under its left file's id) as last seen. */
+    private val docShots = HashMap<String, android.graphics.Bitmap>()
+    private var overviewView: View? = null
+
+    /** Keeps a small picture of what's on screen now, under the shown file (or pair). */
+    private fun captureShot() {
+        val row = paneRowView ?: return
+        val cur = active ?: return
+        if (row.width <= 0 || row.height <= 0) return
+        val key = (tabUnits().firstOrNull { u -> u.any { it === cur } }?.get(0) ?: cur).id
+        val k = 0.3f
+        try {
+            val bmp = android.graphics.Bitmap.createBitmap(
+                (row.width * k).toInt().coerceAtLeast(1), (row.height * k).toInt().coerceAtLeast(1),
+                android.graphics.Bitmap.Config.ARGB_8888,
+            )
+            val c = android.graphics.Canvas(bmp)
+            c.scale(k, k)
+            val tx = row.translationX
+            row.translationX = 0f
+            row.draw(c)
+            row.translationX = tx
+            docShots.put(key, bmp)?.recycle()
+        } catch (t: Throwable) {
+            Log.w(TAG, "overview picture", t)
+        }
+    }
+
+    private fun showOverview() {
+        if (overviewView != null) return
+        val row = paneRowView ?: return
+        val stage = row.parent as? ViewGroup ?: return
+        captureShot()
+        val units = tabUnits()
+        if (units.isEmpty()) return
+        window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        val sw = stage.width.toFloat()
+        val n = units.size
+        val cols = when {
+            n <= 1 -> 1
+            n <= 4 -> 2
+            n <= 9 -> 3
+            else -> 4
+        }
+        val gap = dp(28)
+        val cardW = ((sw - gap * (cols + 1)) / cols).coerceAtMost(sw * 0.42f).toInt()
+        val aspect = if (row.width > 0) row.height.toFloat() / row.width else 0.65f
+        val imgH = (cardW * aspect).toInt()
+
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(0xE6000000.toInt())
+            alpha = 0f
+            isClickable = true
+        }
+        lateinit var close: () -> Unit
+        root.setOnClickListener { close() }
+        val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
+        val grid = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(gap, gap * 2, gap, gap * 2)
+        }
+        scroll.addView(grid, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        root.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        var line: LinearLayout? = null
+        val cards = ArrayList<View>()
+        for ((k, unit) in units.withIndex()) {
+            if (k % cols == 0) {
+                line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+                grid.addView(line, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    if (k > 0) topMargin = gap
+                })
+            }
+            val shown = unit.any { it === active }
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                isClickable = true
+                setOnClickListener {
+                    close()
+                    if (docs.contains(unit[0]) && !shown) activate(unit[0])
+                }
+            }
+            val shot = docShots[unit[0].id]
+            val pic: View = if (shot != null && !shot.isRecycled) ImageView(this).apply {
+                setImageBitmap(shot)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            } else TextView(this).apply {
+                // not seen yet in this session: just its name on a blank card
+                text = baseName(unit[0].name)
+                textSize = 14f
+                setTextColor(TEXT_DIM)
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+            }
+            pic.background = GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(0xFF1C1C1E.toInt())
+                setStroke(dp(if (shown) 3 else 1), if (shown) ACCENT else 0x33FFFFFF)
+            }
+            pic.clipToOutline = true
+            pic.setPadding(dp(if (shown) 3 else 1), dp(if (shown) 3 else 1), dp(if (shown) 3 else 1), dp(if (shown) 3 else 1))
+            card.addView(pic, LinearLayout.LayoutParams(cardW, imgH))
+            card.addView(TextView(this).apply {
+                text = unit.joinToString("  ·  ") { baseName(it.name) }
+                textSize = 13f
+                setTextColor(if (shown) TEXT else 0xFFD1D1D6.toInt())
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+            }, LinearLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+            line!!.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                if (k % cols > 0) marginStart = gap
+            })
+            cards.add(card)
+        }
+        stage.addView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        overviewView = root
+        // fades in while the cards settle from slightly larger
+        root.animate().alpha(1f).setDuration(200).start()
+        for (c in cards) {
+            c.scaleX = 1.08f; c.scaleY = 1.08f
+            c.animate().scaleX(1f).scaleY(1f).setDuration(260)
+                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+        }
+        close = {
+            if (overviewView === root) {
+                overviewView = null
+                root.isClickable = false
+                root.animate().alpha(0f).setDuration(160).withEndAction { (root.parent as? ViewGroup)?.removeView(root) }.start()
+            }
+        }
+    }
+
     /** The row holding the page canvases (what slides when swiping between files). */
     private var paneRowView: View? = null
 
@@ -3764,7 +3905,7 @@ class MainActivity : ComponentActivity() {
             MotionEvent.ACTION_POINTER_DOWN -> {
                 val k = ev.actionIndex
                 swipeStart.put(ev.getPointerId(k), rawOf(ev, k))
-                if (!swiping && fingers(ev) >= 3 && !hasPen(ev) && docs.size > 1) {
+                if (!swiping && overviewView == null && fingers(ev) >= 3 && !hasPen(ev) && docs.size > 1) {
                     swiping = true
                     swipeSwitched = false
                     // the fingers start counting from here
@@ -3780,6 +3921,7 @@ class MainActivity : ComponentActivity() {
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!swiping) return false
+                if (overviewView != null) return true
                 var sx = 0f; var sy = 0f; var n = 0
                 for (i in 0 until ev.pointerCount) {
                     if (ev.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER) continue
@@ -3791,7 +3933,12 @@ class MainActivity : ComponentActivity() {
                 val dx = sx / n
                 val dy = sy / n
                 if (!swipeSwitched) {
-                    if (kotlin.math.abs(dx) > dp(16) && kotlin.math.abs(dx) > 1.2f * kotlin.math.abs(dy)) {
+                    if (focusLevel == 2 && dy < -dp(60) && -dy > 1.5f * kotlin.math.abs(dx)) {
+                        // full focus mode: a swipe up shows every open file to pick from
+                        swipeSwitched = true
+                        swipeUp = true
+                        showOverview()
+                    } else if (kotlin.math.abs(dx) > dp(16) && kotlin.math.abs(dx) > 1.2f * kotlin.math.abs(dy)) {
                         swipeSwitched = true
                         slideStart(if (dx < 0) 1 else -1, dx)
                     }
@@ -3806,7 +3953,8 @@ class MainActivity : ComponentActivity() {
                 swipeStart.clear()
                 if (swiping) {
                     swiping = false
-                    if (swipeSwitched) slideEnd(ev.actionMasked == MotionEvent.ACTION_UP)
+                    if (swipeSwitched && !swipeUp) slideEnd(ev.actionMasked == MotionEvent.ACTION_UP)
+                    swipeUp = false
                     return true
                 }
                 return false
