@@ -3966,12 +3966,18 @@ class MainActivity : ComponentActivity() {
             })
             card.alpha = 0f // they appear with the opening animation
             cards.add(card)
-            // hold a card and move it sideways to reorder the files (the tabs follow)
+            // hold a card and move it sideways to reorder the files (the tabs follow). The views keep their places
+            // while dragging (moving a view would end the touch); the others shift aside, and the row is put in
+            // its new order when the finger lifts.
             var dragging = false
             var lastRawX = 0f
+            var fromIdx = 0
+            var slot = 0
             card.setOnLongClickListener {
                 if (closing) return@setOnLongClickListener false
                 dragging = true
+                fromIdx = cards.indexOf(card)
+                slot = fromIdx
                 card.parent?.requestDisallowInterceptTouchEvent(true)
                 window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
                 card.elevation = dp(12).toFloat()
@@ -3979,30 +3985,18 @@ class MainActivity : ComponentActivity() {
                 true
             }
             card.setOnTouchListener { _, e ->
+                val step = (cardW + gap).toFloat()
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> lastRawX = e.rawX
                     MotionEvent.ACTION_MOVE -> if (dragging) {
+                        card.parent?.requestDisallowInterceptTouchEvent(true)
                         card.translationX += e.rawX - lastRawX
                         lastRawX = e.rawX
-                        val step = (cardW + gap).toFloat()
-                        var pos = cards.indexOf(card)
-                        // past half a card: it swaps places with its neighbour, which slides over
-                        while (card.translationX > step / 2 && pos < cards.size - 1) {
-                            swapCards(line, cards, units, pos, pos + 1, step)
-                            card.translationX -= step
-                            pos++
-                        }
-                        while (card.translationX < -step / 2 && pos > 0) {
-                            swapCards(line, cards, units, pos, pos - 1, -step)
-                            card.translationX += step
-                            pos--
-                        }
-                        // near the screen's edge: the row scrolls along
+                        // near the screen's edge: the row scrolls along (the card stays under the finger)
                         val edge = dp(48)
-                        val sx = e.rawX
                         val by = when {
-                            sx < edge -> -dp(14)
-                            sx > root.width - edge -> dp(14)
+                            e.rawX < edge -> -dp(14)
+                            e.rawX > root.width - edge -> dp(14)
                             else -> 0
                         }
                         if (by != 0) {
@@ -4010,13 +4004,47 @@ class MainActivity : ComponentActivity() {
                             scroll.scrollBy(by, 0)
                             card.translationX += scroll.scrollX - before
                         }
+                        val target = (fromIdx + kotlin.math.round(card.translationX / step).toInt()).coerceIn(0, cards.size - 1)
+                        if (target != slot) {
+                            slot = target
+                            for ((k, c) in cards.withIndex()) {
+                                if (c === card) continue
+                                val shift = when {
+                                    k in (fromIdx + 1)..slot -> -step
+                                    k in slot until fromIdx -> step
+                                    else -> 0f
+                                }
+                                if (c.translationX != shift) c.animate().translationX(shift).setDuration(160).start()
+                            }
+                            window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        }
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) {
                         dragging = false
-                        card.elevation = 0f
-                        card.animate().translationX(0f).scaleX(1f).scaleY(1f).setDuration(180).start()
-                        rebuildTabs()
-                        saveSession()
+                        val from = fromIdx
+                        val to = slot
+                        card.post {
+                            if (to != from) {
+                                // the files' order, then the row's
+                                val u = units.removeAt(from); units.add(to, u)
+                                val c = cards.removeAt(from); cards.add(to, c)
+                                docs.clear()
+                                for (x in units) docs.addAll(x)
+                                line.removeAllViews()
+                                for ((k, v) in cards.withIndex()) {
+                                    v.animate().cancel()
+                                    if (v !== card) v.translationX = 0f
+                                    line.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                        if (k > 0) marginStart = gap
+                                    })
+                                }
+                                card.translationX -= (to - from) * step
+                                rebuildTabs()
+                                saveSession()
+                            }
+                            card.elevation = 0f
+                            card.animate().translationX(0f).scaleX(1f).scaleY(1f).setDuration(180).start()
+                        }
                     }
                 }
                 false // the card still gets its tap and hold
@@ -4069,29 +4097,6 @@ class MainActivity : ComponentActivity() {
                 start()
             }
         }
-    }
-
-    /**
-     * Overview reordering: the card at [from] trades places with its neighbour at [to] (in the row, in [units]
-     * and in the files' order). The neighbour slides over from where it was by [step] px.
-     */
-    private fun swapCards(line: LinearLayout, cards: MutableList<View>, units: MutableList<List<Doc>>, from: Int, to: Int, step: Float) {
-        val moved = cards[from]
-        val other = cards[to]
-        moveUnit(units[from][0], to - from)
-        java.util.Collections.swap(cards, from, to)
-        java.util.Collections.swap(units, from, to)
-        // the row's views follow the list; the gap sits on every card but the first
-        line.removeView(moved)
-        line.addView(moved, to)
-        for ((k, c) in cards.withIndex()) {
-            (c.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-                lp.marginStart = if (k > 0) dp(20) else 0
-                c.layoutParams = lp
-            }
-        }
-        other.translationX = step
-        other.animate().translationX(0f).setDuration(180).start()
     }
 
     /** The row holding the page canvases (what slides when swiping between files). */
