@@ -3812,25 +3812,13 @@ class MainActivity : ComponentActivity() {
     private var fingersMoved = false
     private var lastMultiTapAt = 0L
 
-    /** Five fingers held still for 1.2 seconds: save the file in place. */
-    private val saveHold = Runnable {
-        saveHoldPosted = false
-        if (!swiping || fingersMoved || swipeSwitched) return@Runnable
-        swipeSwitched = true // nothing else for the rest of this touch
-        swipeUp = true
+    /** Saves the file on screen in place (or opens the Save window if it has nowhere to go back to). */
+    private fun quickSave() {
         window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-        val d = active ?: return@Runnable
+        val d = active ?: return
         val target = d.saveUri ?: d.originUri
         if (target != null) writeDoc(d, Uri.parse(target), isSave = true, fromPicker = false)
-        else showSaveDialog(d) // nowhere to save back to yet: the Save window
-    }
-    private var saveHoldPosted = false
-
-    private fun cancelSaveHold() {
-        if (saveHoldPosted) {
-            saveHoldPosted = false
-            window.decorView.removeCallbacks(saveHold)
-        }
+        else showSaveDialog(d)
     }
 
     // ---- double tap with two fingers: focus mode on / off ----
@@ -4154,12 +4142,6 @@ class MainActivity : ComponentActivity() {
                 swipeStart.put(ev.getPointerId(k), rawOf(ev, k))
                 maxFingers = maxOf(maxFingers, fingers(ev))
                 lastFingerDownAt = ev.eventTime
-                // five fingers down together: held still for 1.2 seconds, it saves
-                cancelSaveHold()
-                if (fingers(ev) == 5) {
-                    saveHoldPosted = true
-                    window.decorView.postDelayed(saveHold, 1200)
-                }
                 if (!swiping && overviewView == null && fingers(ev) >= 3 && !hasPen(ev) && docs.isNotEmpty()) {
                     swiping = true
                     swipeSwitched = false
@@ -4196,14 +4178,14 @@ class MainActivity : ComponentActivity() {
                 if (n < 3) return true // a finger was lifted: hold where it is
                 val dx = sx / n
                 val dy = sy / n
-                if (kotlin.math.hypot(dx, dy) > dp(20)) { fingersMoved = true; cancelSaveHold() }
+                if (kotlin.math.hypot(dx, dy) > dp(20)) fingersMoved = true
                 if (!swipeSwitched) {
                     val spread = pinchSpread(ev)
                     if (dy > dp(60) && dy > 1.5f * kotlin.math.abs(dx)) {
-                        // a swipe down: Zen's home, with only Open / New and the open files
+                        // a swipe down: save the file in place
                         swipeSwitched = true
                         swipeUp = true
-                        showHome()
+                        quickSave()
                     } else if (homeView != null) {
                         // on the home: only up (overview) and down
                         if (dy < -dp(60) && -dy > 1.5f * kotlin.math.abs(dx)) {
@@ -4228,7 +4210,6 @@ class MainActivity : ComponentActivity() {
                 return true
             }
             MotionEvent.ACTION_POINTER_UP -> {
-                cancelSaveHold() // a finger lifted: not a five-finger hold
                 swipeStart.remove(ev.getPointerId(ev.actionIndex))
                 return swiping
             }
@@ -4237,7 +4218,6 @@ class MainActivity : ComponentActivity() {
                 if (!swiping && ev.actionMasked == MotionEvent.ACTION_UP) twoFingerTap(ev)
                 if (swiping) {
                     swiping = false
-                    cancelSaveHold()
                     if (swipeSwitched && !swipeUp) slideEnd(ev.actionMasked == MotionEvent.ACTION_UP)
                     swipeUp = false
                     return true
