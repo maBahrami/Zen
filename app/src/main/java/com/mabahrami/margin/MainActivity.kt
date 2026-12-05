@@ -3762,15 +3762,9 @@ class MainActivity : ComponentActivity() {
         if (units.isEmpty()) return
         window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
         val sw = stage.width.toFloat()
-        val n = units.size
-        val cols = when {
-            n <= 1 -> 1
-            n <= 4 -> 2
-            n <= 9 -> 3
-            else -> 4
-        }
-        val gap = dp(28)
-        val cardW = ((sw - gap * (cols + 1)) / cols).coerceAtMost(sw * 0.42f).toInt()
+        // one row, five cards across the screen; more are reached by sliding the row
+        val gap = dp(20)
+        val cardW = ((sw - gap * 6) / 5).toInt()
         val aspect = if (row.width > 0) row.height.toFloat() / row.width else 0.65f
         val imgH = (cardW * aspect).toInt()
 
@@ -3781,24 +3775,27 @@ class MainActivity : ComponentActivity() {
         }
         lateinit var close: () -> Unit
         root.setOnClickListener { close() }
-        val scroll = ScrollView(this).apply { isFillViewport = true; clipToPadding = false }
-        val grid = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(gap, gap * 2, gap, gap * 2)
+        val scroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            clipToPadding = false
+            isFillViewport = true
+            setOnClickListener { close() }
         }
-        scroll.addView(grid, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        val line = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            // fewer than five: centred
+            gravity = Gravity.CENTER
+            setPadding(gap, 0, gap, 0)
+            isClickable = true
+            setOnClickListener { close() }
+        }
+        scroll.addView(line, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        var line: LinearLayout? = null
         val cards = ArrayList<View>()
+        var shownAt = 0
         for ((k, unit) in units.withIndex()) {
-            if (k % cols == 0) {
-                line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-                grid.addView(line, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    if (k > 0) topMargin = gap
-                })
-            }
             val shown = unit.any { it === active }
+            if (shown) shownAt = k
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -3815,32 +3812,36 @@ class MainActivity : ComponentActivity() {
             } else TextView(this).apply {
                 // not seen yet in this session: just its name on a blank card
                 text = baseName(unit[0].name)
-                textSize = 14f
+                textSize = 13f
                 setTextColor(TEXT_DIM)
                 gravity = Gravity.CENTER
-                setPadding(dp(12), dp(12), dp(12), dp(12))
+                setPadding(dp(10), dp(10), dp(10), dp(10))
             }
+            val bw = dp(2)
             pic.background = GradientDrawable().apply {
-                cornerRadius = dp(10).toFloat()
+                cornerRadius = dp(8).toFloat()
                 setColor(0xFF1C1C1E.toInt())
-                setStroke(dp(if (shown) 3 else 1), if (shown) ACCENT else 0x33FFFFFF)
+                // the file on screen now: a dim blue border
+                setStroke(bw, if (shown) 0x990A84FF.toInt() else 0x00000000)
             }
             pic.clipToOutline = true
-            pic.setPadding(dp(if (shown) 3 else 1), dp(if (shown) 3 else 1), dp(if (shown) 3 else 1), dp(if (shown) 3 else 1))
+            pic.setPadding(bw, bw, bw, bw)
             card.addView(pic, LinearLayout.LayoutParams(cardW, imgH))
             card.addView(TextView(this).apply {
                 text = unit.joinToString("  ·  ") { baseName(it.name) }
-                textSize = 13f
+                textSize = 12f
                 setTextColor(if (shown) TEXT else 0xFFD1D1D6.toInt())
                 gravity = Gravity.CENTER
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
             }, LinearLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-            line!!.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                if (k % cols > 0) marginStart = gap
+            line.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                if (k > 0) marginStart = gap
             })
             cards.add(card)
         }
+        // the file on screen starts in view
+        if (shownAt >= 5) scroll.post { scroll.scrollTo(gap + (shownAt - 2) * (cardW + gap), 0) }
         stage.addView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         overviewView = root
         // fades in while the cards settle from slightly larger
