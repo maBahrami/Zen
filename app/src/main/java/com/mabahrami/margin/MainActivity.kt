@@ -4044,10 +4044,10 @@ class MainActivity : ComponentActivity() {
                 if (!swipeSwitched) {
                     val spread = pinchSpread(ev)
                     if (spread != null && homeView == null && (spread < 0.7f || spread > 1.4f)) {
-                        // pinch in: one step further into focus mode; pinch out: one step back
+                        // fingers spreading: one step further into focus mode; closing: one step back
                         swipeSwitched = true
                         swipeUp = true
-                        val to = (focusLevel + if (spread < 1f) 1 else -1).coerceIn(0, 2)
+                        val to = (focusLevel + if (spread > 1f) 1 else -1).coerceIn(0, 2)
                         if (to != focusLevel) {
                             window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
                             setFocusLevel(to)
