@@ -1937,12 +1937,14 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
                 val want = bucketFor(page, s)
                 if (pb == null || (!interacting && abs(pb.scale - want) > 0.01f)) requestRender(d, page, want)
                 if (s > want * 1.05f) drawDetail(d, canvas, page, i, ox, top, s, dk)
-                if (hasMargins) {
-                    // dim dashed outline of the original page
-                    edgePath.reset()
-                    edgePath.addRect(dst, Path.Direction.CW)
-                    canvas.drawPath(edgePath, edgePaint)
-                }
+            }
+            if (hasMargins) {
+                // dim dashed outline of the page itself, so it stands apart from its margins
+                // (a blank page made in Zen too, which otherwise looks like one wide page)
+                dst.set(ox, top, ox + page.w, bottom)
+                edgePath.reset()
+                edgePath.addRect(dst, Path.Direction.CW)
+                canvas.drawPath(edgePath, edgePaint)
             }
 
             canvas.save()
