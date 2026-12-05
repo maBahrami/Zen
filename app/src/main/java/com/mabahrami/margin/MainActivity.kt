@@ -4097,8 +4097,8 @@ class MainActivity : ComponentActivity() {
                         swipeSwitched = true
                         swipeUp = true
                         showOverview()
-                    } else if (fingers(ev) == 3 && kotlin.math.abs(dx) > dp(16) && kotlin.math.abs(dx) > 1.2f * kotlin.math.abs(dy)) {
-                        // switching files: exactly three fingers
+                    } else if (fingers(ev) in 3..4 && kotlin.math.abs(dx) > dp(16) && kotlin.math.abs(dx) > 1.2f * kotlin.math.abs(dy)) {
+                        // switching files: three or four fingers
                         swipeSwitched = true
                         slideStart(if (dx < 0) 1 else -1, dx)
                     }
