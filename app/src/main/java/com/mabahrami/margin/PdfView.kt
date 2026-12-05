@@ -2067,7 +2067,16 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
                         guidePaint.strokeWidth = 1.2f * density / s
                         guidePaint.pathEffect = DashPathEffect(floatArrayOf(6f * density / s, 4f * density / s), 0f)
                         if (guideV) canvas.drawLine(sp.w / 2f, 0f, sp.w / 2f, sp.h.toFloat(), guidePaint)
-                        if (guideH) canvas.drawLine(0f, sp.h / 2f, sp.w.toFloat(), sp.h / 2f, guidePaint)
+                        // across the margins too, when the image sits in one
+                        val inMargin = sel.x + sel.w / 2f < 0f || sel.x + sel.w / 2f > sp.w
+                        val hx0 = if (inMargin) -d.leftOf(sp) else 0f
+                        val hx1 = if (inMargin) sp.w + d.rightOf(sp) else sp.w.toFloat()
+                        if (guideH) canvas.drawLine(hx0, sp.h / 2f, hx1, sp.h / 2f, guidePaint)
+                    }
+                    marginGuideX?.let { mx ->
+                        guidePaint.strokeWidth = 1.2f * density / s
+                        guidePaint.pathEffect = DashPathEffect(floatArrayOf(6f * density / s, 4f * density / s), 0f)
+                        canvas.drawLine(mx, 0f, mx, sp.h.toFloat(), guidePaint)
                     }
                     if (alignLines.isNotEmpty()) {
                         guidePaint.strokeWidth = 1.2f * density / s
@@ -2603,6 +2612,7 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
             imgRawY = item.y
             guideV = false
             guideH = false
+            marginGuideX = null
             alignLines.clear()
         }
         parent?.requestDisallowInterceptTouchEvent(true)
@@ -2636,11 +2646,29 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         guideH = abs(imgRawY - midY) < snap
         if (guideV) item.x = midX
         if (guideH) item.y = midY
+        // in a side margin: it snaps to the middle of that margin (its own width), with a dashed line
+        val wasM = marginGuideX != null
+        marginGuideX = null
+        if (!guideV) {
+            val mL = d.leftOf(page)
+            val mR = d.rightOf(page)
+            val cx = imgRawX + item.w / 2f
+            val mid = when {
+                mL > 0f && cx < 0f -> -mL / 2f
+                mR > 0f && cx > page.w -> page.w + mR / 2f
+                else -> null
+            }
+            if (mid != null && abs(cx - mid) < snap) {
+                item.x = mid - item.w / 2f
+                marginGuideX = mid
+            }
+        }
+        if (marginGuideX != null && !wasM) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         // lined up with another image on the page: left, right or middle edges (snapped, with dashed lines)
         val hadLines = alignLines.isNotEmpty()
         alignLines.clear()
         val others = page.images.filter { it !== item }
-        if (!guideV && others.isNotEmpty()) {
+        if (!guideV && marginGuideX == null && others.isNotEmpty()) {
             var best = snap
             var shift = 0f
             for (o in others) {
@@ -2664,6 +2692,8 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
     }
 
     // ---- guides against the other images on the page ----
+    /** The middle of the side margin the moved image is centred in (page points), or null. */
+    private var marginGuideX: Float? = null
     /** Vertical dashed lines (x, top, bottom; page points) where the moved image lines up with another one. */
     private val alignLines = ArrayList<FloatArray>()
     /** While resizing: the image it now has exactly the same width as (dashed arrows across both), or null. */
