@@ -3888,7 +3888,7 @@ class MainActivity : ComponentActivity() {
         val row = paneRowView ?: return
         val stage = row.parent as? ViewGroup ?: return
         captureShot()
-        val units = tabUnits()
+        val units = tabUnits().toMutableList() // reordered by dragging a card
         if (units.isEmpty() || stage.width <= 0) return
         window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
         val sw = stage.width.toFloat()
@@ -3931,7 +3931,7 @@ class MainActivity : ComponentActivity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
                 isClickable = true
-                setOnClickListener { close(k) }
+                setOnClickListener { close(cards.indexOf(this)) }
             }
             val shot = docShots[unit[0].id]
             val pic: View = if (shot != null && !shot.isRecycled) ImageView(this).apply {
@@ -3968,6 +3968,61 @@ class MainActivity : ComponentActivity() {
             })
             card.alpha = 0f // they appear with the opening animation
             cards.add(card)
+            // hold a card and move it sideways to reorder the files (the tabs follow)
+            var dragging = false
+            var lastRawX = 0f
+            card.setOnLongClickListener {
+                if (closing) return@setOnLongClickListener false
+                dragging = true
+                card.parent?.requestDisallowInterceptTouchEvent(true)
+                window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                card.elevation = dp(12).toFloat()
+                card.animate().scaleX(1.06f).scaleY(1.06f).setDuration(120).start()
+                true
+            }
+            card.setOnTouchListener { _, e ->
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> lastRawX = e.rawX
+                    MotionEvent.ACTION_MOVE -> if (dragging) {
+                        card.translationX += e.rawX - lastRawX
+                        lastRawX = e.rawX
+                        val step = (cardW + gap).toFloat()
+                        var pos = cards.indexOf(card)
+                        // past half a card: it swaps places with its neighbour, which slides over
+                        while (card.translationX > step / 2 && pos < cards.size - 1) {
+                            swapCards(line, cards, units, pos, pos + 1, step)
+                            card.translationX -= step
+                            pos++
+                        }
+                        while (card.translationX < -step / 2 && pos > 0) {
+                            swapCards(line, cards, units, pos, pos - 1, -step)
+                            card.translationX += step
+                            pos--
+                        }
+                        // near the screen's edge: the row scrolls along
+                        val edge = dp(48)
+                        val sx = e.rawX
+                        val by = when {
+                            sx < edge -> -dp(14)
+                            sx > root.width - edge -> dp(14)
+                            else -> 0
+                        }
+                        if (by != 0) {
+                            val before = scroll.scrollX
+                            scroll.scrollBy(by, 0)
+                            card.translationX += scroll.scrollX - before
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) {
+                        dragging = false
+                        card.elevation = 0f
+                        card.animate().translationX(0f).scaleX(1f).scaleY(1f).setDuration(180).start()
+                        rebuildTabs()
+                        saveSession()
+                    }
+                }
+                false // the card still gets its tap and hold
+            }
             pics.add(pic)
         }
         stage.addView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -3996,7 +4051,7 @@ class MainActivity : ComponentActivity() {
             if (closing) return@close
             closing = true
             overviewView = null
-            if (chosen in units.indices && (chosen != shownAt || homeView != null) && docs.contains(units[chosen][0])) {
+            if (chosen in units.indices && (units[chosen].none { it === active } || homeView != null) && docs.contains(units[chosen][0])) {
                 activate(units[chosen][0]) // underneath, while the overview covers it
             }
             for ((k, c) in cards.withIndex()) {
@@ -4016,6 +4071,29 @@ class MainActivity : ComponentActivity() {
                 start()
             }
         }
+    }
+
+    /**
+     * Overview reordering: the card at [from] trades places with its neighbour at [to] (in the row, in [units]
+     * and in the files' order). The neighbour slides over from where it was by [step] px.
+     */
+    private fun swapCards(line: LinearLayout, cards: MutableList<View>, units: MutableList<List<Doc>>, from: Int, to: Int, step: Float) {
+        val moved = cards[from]
+        val other = cards[to]
+        moveUnit(units[from][0], to - from)
+        java.util.Collections.swap(cards, from, to)
+        java.util.Collections.swap(units, from, to)
+        // the row's views follow the list; the gap sits on every card but the first
+        line.removeView(moved)
+        line.addView(moved, to)
+        for ((k, c) in cards.withIndex()) {
+            (c.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                lp.marginStart = if (k > 0) dp(20) else 0
+                c.layoutParams = lp
+            }
+        }
+        other.translationX = step
+        other.animate().translationX(0f).setDuration(180).start()
     }
 
     /** The row holding the page canvases (what slides when swiping between files). */
