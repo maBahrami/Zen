@@ -3962,8 +3962,8 @@ class MainActivity : ComponentActivity() {
                 val dx = sx / n
                 val dy = sy / n
                 if (!swipeSwitched) {
-                    if (focusLevel == 2 && dy < -dp(60) && -dy > 1.5f * kotlin.math.abs(dx)) {
-                        // full focus mode: a swipe up shows every open file to pick from
+                    if (dy < -dp(60) && -dy > 1.5f * kotlin.math.abs(dx)) {
+                        // a swipe up shows every open file to pick from
                         swipeSwitched = true
                         swipeUp = true
                         showOverview()
