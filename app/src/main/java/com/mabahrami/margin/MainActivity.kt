@@ -3821,13 +3821,13 @@ class MainActivity : ComponentActivity() {
         else showSaveDialog(d)
     }
 
-    // ---- double tap with two or three fingers: save in place ----
+    // ---- double tap with two or more fingers: save in place ----
     private var lastTwoTapAt = 0L
     /** The S Pen took part in this touch (a palm and the pen aren't a two-finger tap). */
     private var penInTouch = false
 
     private fun twoFingerTap(ev: MotionEvent) {
-        val tap = maxFingers in 2..3 && !fingersMoved && !swipeSwitched && !penInTouch && ev.eventTime - touchDownAt < 300
+        val tap = maxFingers >= 2 && !fingersMoved && !swipeSwitched && !penInTouch && ev.eventTime - touchDownAt < 300
         if (!tap || homeView != null || overviewView != null) {
             lastTwoTapAt = 0L
             return
