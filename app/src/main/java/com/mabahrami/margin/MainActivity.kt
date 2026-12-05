@@ -132,6 +132,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var pressAnchor: View
     private lateinit var pagesPanel: PagesPanel
     private lateinit var pageBadge: TextView
+    /** Count of open files in the full focus mode pill. */
+    private lateinit var focusCount: TextView
     /** Magnifier next to the page counter: tap to lock / unlock the zoom of the file. */
     private lateinit var zoomBtn: ImageView
     /** "Closed … · Undo" bar shown for a few seconds after a tab is closed. */
@@ -809,12 +811,35 @@ class MainActivity : ComponentActivity() {
             for ((k, v) in views.withIndex()) addView(v, palLp(if (k == 0) 0 else 1))
         }
         val pagePill = focusPill(fInsert, fPages, fSave)
+        // and on the left: Open · New note · the count of open files (tap for the list)
+        lateinit var fOpen: ImageView
+        fOpen = iconButton(R.drawable.ic_open, "Open") { showOpenMenu(fOpen) }
+        val fNew = iconButton(R.drawable.ic_new, "New note") { askNewNote() }
+        focusCount = TextView(this).apply {
+            textSize = 12f
+            setTextColor(TEXT)
+            gravity = Gravity.CENTER
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            minWidth = dp(26)
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+            background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF),
+                GradientDrawable().apply { cornerRadius = dp(7).toFloat(); setStroke(dp(1), 0xFF8E8E93.toInt()) }, null)
+            contentDescription = "All open tabs"
+            isClickable = true
+            text = docs.size.toString()
+            setOnClickListener { v -> showTabList(v) }
+        }
+        val filePill = focusPill(fOpen, fNew)
+        filePill.addView(focusCount, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(24)).apply {
+            marginStart = dp(6); marginEnd = dp(2)
+        })
         val exitPill = focusPill(fExit).apply { setPadding(dp(2), dp(2), dp(2), dp(2)); gravity = Gravity.CENTER }
         val paletteRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             clipChildren = false
             clipToPadding = false
+            addView(filePill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT).apply { marginEnd = dp(10) })
             addView(palette)
             // the extra pills take the pen toolbar's height, so all three are equally thick
             addView(pagePill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT).apply { marginStart = dp(10) })
@@ -824,7 +849,7 @@ class MainActivity : ComponentActivity() {
         palette.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
             if (bottom - top != oldBottom - oldTop) exitPill.post { exitPill.minimumWidth = bottom - top; exitPill.requestLayout() }
         }
-        focusOnlyViews.addAll(listOf(pagePill, exitPill))
+        focusOnlyViews.addAll(listOf(filePill, pagePill, exitPill))
         for (v in focusOnlyViews) v.visibility = View.GONE
         val paletteScroll = HorizontalScrollView(this).apply {
             paletteBox = this
@@ -2233,6 +2258,7 @@ class MainActivity : ComponentActivity() {
     /** Keeps the active tab visible and updates the tab counter. */
     private fun afterTabsBuilt() {
         tabCount.text = docs.size.toString()
+        focusCount.text = docs.size.toString()
         tabCount.visibility = if (docs.size >= 2) View.VISIBLE else View.GONE
         val i = tabUnits().indexOfFirst { u -> u.any { it === active } }
         if (i < 0) return
