@@ -3821,21 +3821,20 @@ class MainActivity : ComponentActivity() {
         else showSaveDialog(d)
     }
 
-    // ---- double tap with two fingers: focus mode on / off ----
+    // ---- double tap with two or three fingers: save in place ----
     private var lastTwoTapAt = 0L
     /** The S Pen took part in this touch (a palm and the pen aren't a two-finger tap). */
     private var penInTouch = false
 
     private fun twoFingerTap(ev: MotionEvent) {
-        val tap = maxFingers == 2 && !fingersMoved && !penInTouch && ev.eventTime - touchDownAt < 300
+        val tap = maxFingers in 2..3 && !fingersMoved && !swipeSwitched && !penInTouch && ev.eventTime - touchDownAt < 300
         if (!tap || homeView != null || overviewView != null) {
             lastTwoTapAt = 0L
             return
         }
         if (ev.eventTime - lastTwoTapAt < 400) {
             lastTwoTapAt = 0L
-            window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-            setFocusLevel(if (focusLevel == 2) 1 else 2)
+            quickSave()
         } else lastTwoTapAt = ev.eventTime
     }
 
@@ -4133,6 +4132,7 @@ class MainActivity : ComponentActivity() {
                 touchDownAt = ev.eventTime
                 maxFingers = 1
                 fingersMoved = false
+                swipeSwitched = false
                 penInTouch = hasPen(ev)
                 swipeStart.put(ev.getPointerId(0), rawOf(ev, 0))
                 return false
@@ -4182,10 +4182,11 @@ class MainActivity : ComponentActivity() {
                 if (!swipeSwitched) {
                     val spread = pinchSpread(ev)
                     if (dy > dp(60) && dy > 1.5f * kotlin.math.abs(dx)) {
-                        // a swipe down: save the file in place
+                        // a swipe down: focus mode on / off
                         swipeSwitched = true
                         swipeUp = true
-                        quickSave()
+                        window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        setFocusLevel(if (focusLevel == 2) 1 else 2)
                     } else if (homeView != null) {
                         // on the home: only up (overview) and down
                         if (dy < -dp(60) && -dy > 1.5f * kotlin.math.abs(dx)) {
@@ -4215,7 +4216,7 @@ class MainActivity : ComponentActivity() {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 swipeStart.clear()
-                if (!swiping && ev.actionMasked == MotionEvent.ACTION_UP) twoFingerTap(ev)
+                if (ev.actionMasked == MotionEvent.ACTION_UP) twoFingerTap(ev)
                 if (swiping) {
                     swiping = false
                     if (swipeSwitched && !swipeUp) slideEnd(ev.actionMasked == MotionEvent.ACTION_UP)
