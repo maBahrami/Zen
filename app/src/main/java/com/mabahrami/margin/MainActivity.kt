@@ -3812,6 +3812,13 @@ class MainActivity : ComponentActivity() {
     /** All fingers up: a quick tap with 4+ fingers; two of them in a row save the file in place. */
     private fun multiTap(ev: MotionEvent) {
         val quick = ev.eventTime - touchDownAt < 350
+        if (maxFingers == 3 && !fingersMoved && !swipeSwitched && quick && homeView == null) {
+            // a tap with three fingers: one step further into focus mode, and from the last step back to the start
+            lastMultiTapAt = 0L
+            window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            setFocusLevel((focusLevel + 1) % 3)
+            return
+        }
         if (maxFingers < 4 || fingersMoved || swipeSwitched || !quick) {
             lastMultiTapAt = 0L
             return
@@ -4075,16 +4082,7 @@ class MainActivity : ComponentActivity() {
                 if (kotlin.math.hypot(dx, dy) > dp(20)) fingersMoved = true
                 if (!swipeSwitched) {
                     val spread = pinchSpread(ev)
-                    if (spread != null && homeView == null && (spread < 0.7f || spread > 1.4f)) {
-                        // fingers spreading: one step further into focus mode; closing: one step back
-                        swipeSwitched = true
-                        swipeUp = true
-                        val to = (focusLevel + if (spread > 1f) 1 else -1).coerceIn(0, 2)
-                        if (to != focusLevel) {
-                            window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                            setFocusLevel(to)
-                        }
-                    } else if (dy > dp(60) && dy > 1.5f * kotlin.math.abs(dx)) {
+                    if (dy > dp(60) && dy > 1.5f * kotlin.math.abs(dx)) {
                         // a swipe down: Zen's home, with only Open / New and the open files
                         swipeSwitched = true
                         swipeUp = true
@@ -4101,10 +4099,10 @@ class MainActivity : ComponentActivity() {
                         swipeSwitched = true
                         swipeUp = true
                         showOverview()
-                    } else if (fingers(ev) in 3..4 && ev.eventTime - lastFingerDownAt > 150 &&
+                    } else if (fingers(ev) in 3..4 &&
                         (spread == null || spread in 0.85f..1.18f) &&
                         kotlin.math.abs(dx) > dp(32) && kotlin.math.abs(dx) > 1.2f * kotlin.math.abs(dy)) {
-                        // switching files: three or four fingers that have all landed, moving together
+                        // switching files: three or four fingers moving together
                         // (not spreading or closing, which is a pinch)
                         swipeSwitched = true
                         slideStart(if (dx < 0) 1 else -1, dx)
