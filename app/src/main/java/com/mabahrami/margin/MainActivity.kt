@@ -3812,17 +3812,21 @@ class MainActivity : ComponentActivity() {
     /** All fingers up: a quick tap with 4+ fingers; two of them in a row save the file in place. */
     private fun multiTap(ev: MotionEvent) {
         val quick = ev.eventTime - touchDownAt < 350
-        if (maxFingers == 3 && !fingersMoved && !swipeSwitched && quick && homeView == null) {
+        val tap = !fingersMoved && !swipeSwitched && quick && maxFingers >= 3
+        if (tap && maxFingers == 3 && homeView == null) {
             // a tap with three fingers: one step further into focus mode, and from the last step back to the start
             lastMultiTapAt = 0L
-            window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-            setFocusLevel((focusLevel + 1) % 3)
+            focusStep.run()
             return
         }
-        if (maxFingers < 4 || fingersMoved || swipeSwitched || !quick) {
+        if (!tap) {
             lastMultiTapAt = 0L
             return
         }
+        // four or five fingers: a single tap steps focus mode too, but only once it's clear no second tap
+        // (save) follows
+        val root = window.decorView
+        root.removeCallbacks(focusStep)
         if (ev.eventTime - lastMultiTapAt < 450) {
             lastMultiTapAt = 0L
             window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
@@ -3830,7 +3834,17 @@ class MainActivity : ComponentActivity() {
             val target = d.saveUri ?: d.originUri
             if (target != null) writeDoc(d, Uri.parse(target), isSave = true, fromPicker = false)
             else showSaveDialog(d) // nowhere to save back to yet: the Save window
-        } else lastMultiTapAt = ev.eventTime
+        } else {
+            lastMultiTapAt = ev.eventTime
+            if (homeView == null) root.postDelayed(focusStep, 450)
+        }
+    }
+
+    /** One step further into focus mode (from the last step back to the start). */
+    private val focusStep = Runnable {
+        if (homeView != null) return@Runnable
+        window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        setFocusLevel((focusLevel + 1) % 3)
     }
 
     /** This swipe went up and opened the overview (not a slide). */
