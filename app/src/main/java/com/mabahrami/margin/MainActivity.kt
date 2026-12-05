@@ -692,6 +692,7 @@ class MainActivity : ComponentActivity() {
         paneB.visibility = View.GONE
         paneRow.addView(paneB, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         stage.addView(paneRow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        paneRowView = paneRow
         pressAnchor = View(this)
         stage.addView(pressAnchor, FrameLayout.LayoutParams(dp(1), dp(1), Gravity.TOP or Gravity.START))
 
@@ -3717,6 +3718,9 @@ class MainActivity : ComponentActivity() {
 
     // ---------------- 3 or 4 finger swipe: the next / previous open file ----------------
 
+    /** The row holding the page canvases (what slides when swiping between files). */
+    private var paneRowView: View? = null
+
     /** A swipe with 3+ fingers is under way: the pages got a cancel and see nothing until all fingers are up. */
     private var swiping = false
     /** This swipe already switched files (one switch per swipe). */
@@ -3776,7 +3780,6 @@ class MainActivity : ComponentActivity() {
             }
             MotionEvent.ACTION_MOVE -> {
                 if (!swiping) return false
-                if (swipeSwitched) return true
                 var sx = 0f; var sy = 0f; var n = 0
                 for (i in 0 until ev.pointerCount) {
                     if (ev.getToolType(i) != MotionEvent.TOOL_TYPE_FINGER) continue
@@ -3784,13 +3787,15 @@ class MainActivity : ComponentActivity() {
                     val r = rawOf(ev, i)
                     sx += r[0] - st[0]; sy += r[1] - st[1]; n++
                 }
-                if (n < 3) return true
+                if (n < 3) return true // a finger was lifted: hold where it is
                 val dx = sx / n
                 val dy = sy / n
-                if (kotlin.math.abs(dx) > dp(90) && kotlin.math.abs(dx) > 1.5f * kotlin.math.abs(dy)) {
-                    swipeSwitched = true
-                    switchFile(if (dx < 0) 1 else -1)
-                }
+                if (!swipeSwitched) {
+                    if (kotlin.math.abs(dx) > dp(16) && kotlin.math.abs(dx) > 1.2f * kotlin.math.abs(dy)) {
+                        swipeSwitched = true
+                        slideStart(if (dx < 0) 1 else -1, dx)
+                    }
+                } else slideTo(dx)
                 return true
             }
             MotionEvent.ACTION_POINTER_UP -> {
@@ -3801,6 +3806,7 @@ class MainActivity : ComponentActivity() {
                 swipeStart.clear()
                 if (swiping) {
                     swiping = false
+                    if (swipeSwitched) slideEnd(ev.actionMasked == MotionEvent.ACTION_UP)
                     return true
                 }
                 return false
@@ -3809,18 +3815,119 @@ class MainActivity : ComponentActivity() {
         return swiping
     }
 
-    /** Shows the next ([step] = 1) or previous (-1) open file without changing the tabs' order; stops at the ends. */
-    private fun switchFile(step: Int) {
+    // ---- the slide: the file on screen moves with the fingers and the next one comes in beside it (like macOS) ----
+
+    /** 1: towards the next file (fingers left), -1: the previous one. */
+    private var slideDir = 0
+    /** The file shown before the slide (to go back to), or null when there's nothing that way (a short rubber band). */
+    private var slideFrom: Doc? = null
+    /** A picture of what was on screen, moving with the fingers above the incoming file. */
+    private var slideShot: ImageView? = null
+    private var slideAnim: android.animation.ValueAnimator? = null
+    /** Recent offsets with their times, for the speed when the fingers lift. */
+    private var slideD = 0f
+    private var slidePrevD = 0f
+    private var slidePrevT = 0L
+    private var slideLastT = 0L
+
+    private fun slideGap() = dp(24).toFloat()
+
+    private fun slideStart(dir: Int, dx: Float) {
+        slideAnim?.end()
+        val row = paneRowView ?: return
+        val stage = row.parent as? ViewGroup ?: return
+        slideDir = dir
+        slideFrom = null
         val units = tabUnits()
-        if (units.size < 2) return
         val cur = units.indexOfFirst { u -> u.any { it === active } }
-        val next = units.getOrNull((if (cur < 0) 0 else cur) + step) ?: run {
-            window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) // already at the end
-            return
+        val next = units.getOrNull((if (cur < 0) 0 else cur) + dir)
+        if (next != null && row.width > 0 && row.height > 0) {
+            // a picture of the screen as it is, then the next file goes live underneath it
+            val shot = try {
+                android.graphics.Bitmap.createBitmap(row.width, row.height, android.graphics.Bitmap.Config.ARGB_8888)
+                    .also { row.draw(android.graphics.Canvas(it)) }
+            } catch (t: Throwable) {
+                null
+            }
+            if (shot != null) {
+                val iv = ImageView(this).apply { setImageBitmap(shot); scaleType = ImageView.ScaleType.FIT_XY }
+                stage.addView(iv, stage.indexOfChild(row) + 1, FrameLayout.LayoutParams(row.width, row.height))
+                iv.x = row.left.toFloat(); iv.y = row.top.toFloat()
+                slideShot = iv
+                slideFrom = active
+                window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                activate(next[0]) // a pair opens side by side
+            }
         }
-        window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-        activate(next[0]) // a pair opens side by side
+        slideD = 0f; slidePrevD = 0f
+        slidePrevT = android.os.SystemClock.uptimeMillis(); slideLastT = slidePrevT
+        slideTo(dx)
     }
+
+    /** Places both screens for a finger offset [dx] (only towards the chosen side). */
+    private fun slideTo(dx: Float) {
+        val row = paneRowView ?: return
+        val w = row.width.toFloat()
+        val d = if (slideDir > 0) minOf(dx, 0f) else maxOf(dx, 0f)
+        val now = android.os.SystemClock.uptimeMillis()
+        if (now - slideLastT > 0) { slidePrevD = slideD; slidePrevT = slideLastT }
+        slideD = d; slideLastT = now
+        val shot = slideShot
+        if (shot != null) {
+            shot.translationX = d.coerceIn(-w, w)
+            row.translationX = slideDir * (w + slideGap()) + d
+        } else {
+            // nothing that way: it gives a little and springs back
+            row.translationX = d * 0.25f
+        }
+    }
+
+    /** Fingers lifted: finishes the switch if moved far or fast enough, otherwise slides back. */
+    private fun slideEnd(lifted: Boolean) {
+        val row = paneRowView ?: return
+        val w = row.width.toFloat()
+        val dt = (slideLastT - slidePrevT).coerceAtLeast(1L)
+        val speed = (slideD - slidePrevD) / dt * 1000f // px per second, towards the left when negative
+        val toward = -slideDir * speed // positive: moving on towards the next file
+        val commit = lifted && slideShot != null &&
+            (kotlin.math.abs(slideD) > w * 0.3f || toward > dp(600))
+        val from = slideD
+        val to = if (commit) -slideDir * (w + slideGap()) else 0f
+        val shot = slideShot
+        val back = slideFrom
+        val anim = android.animation.ValueAnimator.ofFloat(from, to)
+        anim.duration = (180 + 160 * kotlin.math.abs(to - from) / maxOf(w, 1f)).toLong().coerceAtMost(320L)
+        anim.interpolator = android.view.animation.DecelerateInterpolator(1.8f)
+        anim.addUpdateListener {
+            val d = it.animatedValue as Float
+            if (shot != null) {
+                shot.translationX = d
+                row.translationX = slideDir * (w + slideGap()) + d
+            } else row.translationX = d * 0.25f
+        }
+        anim.addListener(object : android.animation.AnimatorListenerAdapter() {
+            private var done = false
+            override fun onAnimationEnd(a: android.animation.Animator) {
+                if (done) return
+                done = true
+                if (slideAnim === anim) slideAnim = null
+                row.translationX = 0f
+                if (shot != null) {
+                    // slid back: the first file again, under the picture of it, which then goes away
+                    if (!commit && back != null && docs.contains(back) && !back.closed) activate(back)
+                    shot.post {
+                        (shot.parent as? ViewGroup)?.removeView(shot)
+                        (shot.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap?.recycle()
+                    }
+                }
+                if (slideShot === shot) slideShot = null
+                slideFrom = null
+            }
+        })
+        slideAnim = anim
+        anim.start()
+    }
+
 
     /**
      * Shows a dialog in the app's look ([compact]) that grows smoothly out of the point last tapped
