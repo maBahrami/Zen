@@ -2069,7 +2069,20 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
                         if (guideV) canvas.drawLine(sp.w / 2f, 0f, sp.w / 2f, sp.h.toFloat(), guidePaint)
                         if (guideH) canvas.drawLine(0f, sp.h / 2f, sp.w.toFloat(), sp.h / 2f, guidePaint)
                     }
+                    if (alignLines.isNotEmpty()) {
+                        guidePaint.strokeWidth = 1.2f * density / s
+                        guidePaint.pathEffect = DashPathEffect(floatArrayOf(6f * density / s, 4f * density / s), 0f)
+                        val ext = 12f * density / s
+                        for (l in alignLines) canvas.drawLine(l[0], l[1] - ext, l[0], l[2] + ext, guidePaint)
+                    }
                     drawImage(d, canvas, sel)
+                }
+                if (mode == MODE_IMG_RESIZE) eqWidth?.let { o ->
+                    if (sp.images.contains(o)) {
+                        guidePaint.strokeWidth = 1.2f * density / s
+                        drawWidthArrow(canvas, o.x, o.x + o.w, o.y + o.h / 2f, s)
+                        drawWidthArrow(canvas, sel.x, sel.x + sel.w, sel.y + sel.h / 2f, s)
+                    }
                 }
                 drawSelection(canvas, sel, s)
                 canvas.restore()
@@ -2583,12 +2596,14 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
             anchorX = if (corner == 0 || corner == 2) item.x + item.w else item.x
             anchorY = if (corner < 2) item.y + item.h else item.y
             dragAspect = item.w / item.h
+            eqWidth = null
         } else {
             mode = MODE_IMG_MOVE
             imgRawX = item.x
             imgRawY = item.y
             guideV = false
             guideH = false
+            alignLines.clear()
         }
         parent?.requestDisallowInterceptTouchEvent(true)
         return true
@@ -2621,7 +2636,49 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         guideH = abs(imgRawY - midY) < snap
         if (guideV) item.x = midX
         if (guideH) item.y = midY
-        if ((guideV && !wasV) || (guideH && !wasH)) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        // lined up with another image on the page: left, right or middle edges (snapped, with dashed lines)
+        val hadLines = alignLines.isNotEmpty()
+        alignLines.clear()
+        val others = page.images.filter { it !== item }
+        if (!guideV && others.isNotEmpty()) {
+            var best = snap
+            var shift = 0f
+            for (o in others) {
+                for (a in floatArrayOf(0f, item.w / 2f, item.w)) for (b in floatArrayOf(o.x, o.x + o.w / 2f, o.x + o.w)) {
+                    val diff = b - (imgRawX + a)
+                    if (abs(diff) < best) { best = abs(diff); shift = diff }
+                }
+            }
+            if (best < snap) item.x = imgRawX + shift
+        }
+        for (o in others) {
+            for (a in floatArrayOf(item.x, item.x + item.w / 2f, item.x + item.w)) {
+                for (b in floatArrayOf(o.x, o.x + o.w / 2f, o.x + o.w)) {
+                    if (abs(a - b) < 0.5f) alignLines.add(floatArrayOf(a, min(item.y, o.y), max(item.y + item.h, o.y + o.h)))
+                }
+            }
+        }
+        if ((guideV && !wasV) || (guideH && !wasH) || (alignLines.isNotEmpty() && !hadLines)) {
+            performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        }
+    }
+
+    // ---- guides against the other images on the page ----
+    /** Vertical dashed lines (x, top, bottom; page points) where the moved image lines up with another one. */
+    private val alignLines = ArrayList<FloatArray>()
+    /** While resizing: the image it now has exactly the same width as (dashed arrows across both), or null. */
+    private var eqWidth: ImageItem? = null
+
+    /** A dashed double arrow across [x0]..[x1] at height [y] (page points; [s] = zoom). */
+    private fun drawWidthArrow(canvas: Canvas, x0: Float, x1: Float, y: Float, s: Float) {
+        val hs = 5f * density / s
+        guidePaint.pathEffect = DashPathEffect(floatArrayOf(5f * density / s, 3f * density / s), 0f)
+        canvas.drawLine(x0 + hs * 0.3f, y, x1 - hs * 0.3f, y, guidePaint)
+        guidePaint.pathEffect = null
+        canvas.drawLine(x0, y, x0 + hs, y - hs * 0.7f, guidePaint)
+        canvas.drawLine(x0, y, x0 + hs, y + hs * 0.7f, guidePaint)
+        canvas.drawLine(x1, y, x1 - hs, y - hs * 0.7f, guidePaint)
+        canvas.drawLine(x1, y, x1 - hs, y + hs * 0.7f, guidePaint)
     }
 
     // ---- scrolling while dragging near the top or bottom edge ----
@@ -2690,6 +2747,12 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
             if (h < minW) {
                 h = minW; w = h * dragAspect
             }
+            // as wide as another image on the page: it snaps to exactly that width, with arrows across both
+            val snapW = 8f * density / d.scale
+            val was = eqWidth
+            eqWidth = page.images.filter { it !== item }.minByOrNull { abs(it.w - w) }?.takeIf { abs(it.w - w) < snapW }
+            eqWidth?.let { w = it.w; h = w / dragAspect }
+            if (eqWidth != null && eqWidth !== was) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
             item.w = w
             item.h = h
             item.x = if (resizeCorner == 0 || resizeCorner == 2) anchorX - w else anchorX
