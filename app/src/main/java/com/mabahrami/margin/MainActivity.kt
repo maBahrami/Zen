@@ -331,7 +331,7 @@ class MainActivity : ComponentActivity() {
         loadTool()
         // "focus" (on/off) is the setting from v1.0: on meant everything hidden
         val savedFocus = prefs.getInt("focus_level", if (prefs.getBoolean("focus", false)) 2 else 0)
-        if (savedFocus > 0) setFocusLevel(savedFocus)
+        setFocusLevel(savedFocus) // the status bar is always hidden now (level 1 at least)
         restoreSession(if (savedInstanceState == null) intent else null)
         ioExec.execute {
             try {
@@ -659,7 +659,7 @@ class MainActivity : ComponentActivity() {
         lateinit var saveBtn: ImageView
         saveBtn = barIcon(R.drawable.ic_save, "Save or export") { showSaveMenu(saveBtn) }
         saveBtnView = saveBtn
-        focusBtn = barIcon(R.drawable.ic_focus, "Focus mode") { setFocusLevel(if (focusLevel == 0) 1 else 2) }
+        focusBtn = barIcon(R.drawable.ic_focus, "Focus mode") { setFocusLevel(2) }
         bar.addView(pill(saveBtn, barIcon(R.drawable.ic_share, "Share") { active?.let { share(it) } }).also { homeHides.add(it) }, pillLp(10))
         // view: focus mode and the light / dark view of the open document, at the far right
         darkBtn = barIcon(R.drawable.ic_dark, "Dark view (hold for styles)") { toggleDark() }
@@ -799,7 +799,7 @@ class MainActivity : ComponentActivity() {
         palette.addView(undoBtn, palLp())
         palette.addView(redoBtn, palLp())
         // focus mode only, next to the pen toolbar: a pill with Insert · Pages · Save, then Exit on its own
-        val fExit = iconButton(R.drawable.ic_unfocus, "Exit focus mode") { setFocusLevel(0) }
+        val fExit = iconButton(R.drawable.ic_unfocus, "Exit focus mode") { setFocusLevel(1) }
         fun focusPill(vararg views: View): LinearLayout = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1130,13 +1130,13 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * Focus mode in steps. Level 1 hides only the status bar (clock, wifi, battery). Level 2 also hides the
-     * navigation bar and the top bar; the floating toolbar then gets Insert/Pages/Margins/Exit.
-     * Level 0 shows everything again.
+     * Two steps. Level 1 (the normal view) shows the top bar, with the status bar (clock, wifi, battery) hidden.
+     * Level 2 (focus mode) also hides the navigation bar and the top bar; the floating toolbar then gets
+     * Insert/Pages/Save/Exit. (Level 0, everything shown, is gone: asking for it gives level 1.)
      */
     private fun setFocusLevel(level: Int) {
-        if (level.coerceIn(0, 2) != focusLevel) smoothLayout()
-        focusLevel = level.coerceIn(0, 2)
+        if (level.coerceIn(1, 2) != focusLevel) smoothLayout()
+        focusLevel = level.coerceIn(1, 2)
         prefs.edit().putInt("focus_level", focusLevel).remove("focus").apply()
         val full = focusLevel == 2
         titleBar.visibility = if (full) View.GONE else View.VISIBLE
@@ -1147,11 +1147,7 @@ class MainActivity : ComponentActivity() {
         paneA.topDeadZonePx = dead
         paneB.topDeadZonePx = dead
         for (v in focusOnlyViews) v.visibility = if (full) View.VISIBLE else View.GONE
-        // the focus icon shows blue while the first step is on; the next tap hides the top bar too
-        focusBtn.imageTintList = ColorStateList.valueOf(if (focusLevel == 1) ACCENT else 0xFFD1D1D6.toInt())
-        val focusDesc = if (focusLevel == 1) "Focus mode: hide the top bar too" else "Focus mode"
-        focusBtn.contentDescription = focusDesc
-        focusBtn.tooltipText = focusDesc
+        focusBtn.imageTintList = ColorStateList.valueOf(0xFFD1D1D6.toInt())
         window.insetsController?.let { c ->
             c.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             when (focusLevel) {
@@ -3740,7 +3736,7 @@ class MainActivity : ComponentActivity() {
         if (pagesPanel.visibility == View.VISIBLE) togglePages()
         // the top bar must show (it's hidden in full focus mode); focus mode comes back when a file is shown
         homeFocus = focusLevel
-        if (focusLevel == 2) setFocusLevel(0)
+        if (focusLevel == 2) setFocusLevel(1)
         val cover = FrameLayout(this).apply {
             setBackgroundColor(BG)
             isClickable = true // the pages underneath can't be touched
@@ -3844,7 +3840,7 @@ class MainActivity : ComponentActivity() {
     private val focusStep = Runnable {
         if (homeView != null) return@Runnable
         window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-        setFocusLevel((focusLevel + 1) % 3)
+        setFocusLevel(if (focusLevel == 2) 1 else 2)
     }
 
     /** This swipe went up and opened the overview (not a slide). */
