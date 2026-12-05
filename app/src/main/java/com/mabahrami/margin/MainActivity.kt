@@ -3815,21 +3815,11 @@ class MainActivity : ComponentActivity() {
     /** All fingers up: a quick tap with 4+ fingers; two of them in a row save the file in place. */
     private fun multiTap(ev: MotionEvent) {
         val quick = ev.eventTime - touchDownAt < 350
-        val tap = !fingersMoved && !swipeSwitched && quick && maxFingers >= 3
-        if (tap && maxFingers == 3 && homeView == null) {
-            // a tap with three fingers: one step further into focus mode, and from the last step back to the start
-            lastMultiTapAt = 0L
-            focusStep.run()
-            return
-        }
+        val tap = !fingersMoved && !swipeSwitched && quick && maxFingers >= 4
         if (!tap) {
             lastMultiTapAt = 0L
             return
         }
-        // four or five fingers: a single tap steps focus mode too, but only once it's clear no second tap
-        // (save) follows
-        val root = window.decorView
-        root.removeCallbacks(focusStep)
         if (ev.eventTime - lastMultiTapAt < 450) {
             lastMultiTapAt = 0L
             window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
@@ -3837,17 +3827,25 @@ class MainActivity : ComponentActivity() {
             val target = d.saveUri ?: d.originUri
             if (target != null) writeDoc(d, Uri.parse(target), isSave = true, fromPicker = false)
             else showSaveDialog(d) // nowhere to save back to yet: the Save window
-        } else {
-            lastMultiTapAt = ev.eventTime
-            if (homeView == null) root.postDelayed(focusStep, 450)
-        }
+        } else lastMultiTapAt = ev.eventTime
     }
 
-    /** One step further into focus mode (from the last step back to the start). */
-    private val focusStep = Runnable {
-        if (homeView != null) return@Runnable
-        window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-        setFocusLevel(if (focusLevel == 2) 1 else 2)
+    // ---- double tap with two fingers: focus mode on / off ----
+    private var lastTwoTapAt = 0L
+    /** The S Pen took part in this touch (a palm and the pen aren't a two-finger tap). */
+    private var penInTouch = false
+
+    private fun twoFingerTap(ev: MotionEvent) {
+        val tap = maxFingers == 2 && !fingersMoved && !penInTouch && ev.eventTime - touchDownAt < 300
+        if (!tap || homeView != null || overviewView != null) {
+            lastTwoTapAt = 0L
+            return
+        }
+        if (ev.eventTime - lastTwoTapAt < 400) {
+            lastTwoTapAt = 0L
+            window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            setFocusLevel(if (focusLevel == 2) 1 else 2)
+        } else lastTwoTapAt = ev.eventTime
     }
 
     /** This swipe went up and opened the overview (not a slide). */
@@ -4139,6 +4137,7 @@ class MainActivity : ComponentActivity() {
                 touchDownAt = ev.eventTime
                 maxFingers = 1
                 fingersMoved = false
+                penInTouch = hasPen(ev)
                 swipeStart.put(ev.getPointerId(0), rawOf(ev, 0))
                 return false
             }
@@ -4162,7 +4161,16 @@ class MainActivity : ComponentActivity() {
                 return swiping
             }
             MotionEvent.ACTION_MOVE -> {
-                if (!swiping) return false
+                if (hasPen(ev)) penInTouch = true
+                if (!swiping) {
+                    // two fingers: did they move (then it's a pinch or pan, not a tap)?
+                    if (!fingersMoved) for (i in 0 until ev.pointerCount) {
+                        val st = swipeStart.get(ev.getPointerId(i)) ?: continue
+                        val r = rawOf(ev, i)
+                        if (kotlin.math.hypot(r[0] - st[0], r[1] - st[1]) > dp(12)) { fingersMoved = true; break }
+                    }
+                    return false
+                }
                 if (overviewView != null) return true
                 var sx = 0f; var sy = 0f; var n = 0
                 for (i in 0 until ev.pointerCount) {
@@ -4211,6 +4219,7 @@ class MainActivity : ComponentActivity() {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 swipeStart.clear()
+                if (!swiping && ev.actionMasked == MotionEvent.ACTION_UP) twoFingerTap(ev)
                 if (swiping) {
                     swiping = false
                     if (ev.actionMasked == MotionEvent.ACTION_UP) multiTap(ev)
