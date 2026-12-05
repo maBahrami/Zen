@@ -1139,7 +1139,10 @@ class MainActivity : ComponentActivity() {
         focusLevel = level.coerceIn(1, 2)
         prefs.edit().putInt("focus_level", focusLevel).remove("focus").apply()
         val full = focusLevel == 2
+        val barBack = full != (titleBar.visibility == View.GONE)
         titleBar.visibility = if (full) View.GONE else View.VISIBLE
+        // the top bar is back: its tabs show the file on screen (it may have changed while the bar was hidden)
+        if (barBack && !full) tabScroll.post { tabScroll.post { scrollToActiveTab(smooth = false) } }
         titleDivider.visibility = titleBar.visibility
         updateTopInset()
         // status bar hidden: a finger swipe from the top edge shows the clock and battery without moving the pages
@@ -2230,17 +2233,21 @@ class MainActivity : ComponentActivity() {
     private fun afterTabsBuilt() {
         tabCount.text = docs.size.toString()
         tabCount.visibility = if (docs.size >= 2) View.VISIBLE else View.GONE
+        tabBar.post { scrollToActiveTab(smooth = true) }
+    }
+
+    /** Scrolls the tabs so the file on screen shows (no-op while the top bar is hidden: it has no width then). */
+    private fun scrollToActiveTab(smooth: Boolean) {
         val i = tabUnits().indexOfFirst { u -> u.any { it === active } }
         if (i < 0) return
-        tabBar.post {
-            val v = tabBar.getChildAt(i) ?: return@post
-            val viewW = tabScroll.width
-            val l = v.left - dp(24)
-            val r = v.right + dp(24)
-            val x = tabScroll.scrollX
-            if (l < x) tabScroll.smoothScrollTo(maxOf(0, l), 0)
-            else if (r > x + viewW) tabScroll.smoothScrollTo(r - viewW, 0)
-        }
+        val v = tabBar.getChildAt(i) ?: return
+        val viewW = tabScroll.width
+        if (viewW <= 0) return
+        val l = v.left - dp(24)
+        val r = v.right + dp(24)
+        val x = tabScroll.scrollX
+        val to = if (l < x) maxOf(0, l) else if (r > x + viewW) r - viewW else return
+        if (smooth) tabScroll.smoothScrollTo(to, 0) else tabScroll.scrollTo(to, 0)
     }
 
     /** Full list of open tabs: the current one is highlighted, tap to switch, swipe left or right to close. */
