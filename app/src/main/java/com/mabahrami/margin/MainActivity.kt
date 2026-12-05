@@ -654,17 +654,17 @@ class MainActivity : ComponentActivity() {
         pagesBtn = barIcon(R.drawable.ic_pages, "Pages") { togglePages() }
         // page tools
         bar.addView(pill(barIcon(R.drawable.ic_search, "Search") { toggleSearch() }, pagesBtn,
-            barIcon(R.drawable.ic_margins, "Margins") { showMargins() }, insertBtn), pillLp(0))
+            barIcon(R.drawable.ic_margins, "Margins") { showMargins() }, insertBtn).also { homeHides.add(it) }, pillLp(0))
         // file & view
         lateinit var saveBtn: ImageView
         saveBtn = barIcon(R.drawable.ic_save, "Save or export") { showSaveMenu(saveBtn) }
         saveBtnView = saveBtn
         focusBtn = barIcon(R.drawable.ic_focus, "Focus mode") { setFocusLevel(if (focusLevel == 0) 1 else 2) }
-        bar.addView(pill(saveBtn, barIcon(R.drawable.ic_share, "Share") { active?.let { share(it) } }), pillLp(10))
+        bar.addView(pill(saveBtn, barIcon(R.drawable.ic_share, "Share") { active?.let { share(it) } }).also { homeHides.add(it) }, pillLp(10))
         // view: focus mode and the light / dark view of the open document, at the far right
         darkBtn = barIcon(R.drawable.ic_dark, "Dark view (hold for styles)") { toggleDark() }
         darkBtn.setOnLongClickListener { showDarkStyles(darkBtn); true }
-        bar.addView(pill(focusBtn, darkBtn), pillLp(10))
+        bar.addView(pill(focusBtn, darkBtn).also { homeHides.add(it) }, pillLp(10))
         // a soft fade from the window colour behind the bar keeps it readable over the pages scrolling underneath;
         // the area itself takes no touches, so the pages under the fade can still be used
         val topArea = FrameLayout(this).apply {
@@ -1875,7 +1875,7 @@ class MainActivity : ComponentActivity() {
             )
             isClickable = true
             // first tap opens the file; a tap on the file that's already open shows its options
-            setOnClickListener { v -> if (d === active) showTabMenu(v, d) else activate(d) }
+            setOnClickListener { v -> if (d === active && homeView == null) showTabMenu(v, d) else activate(d) }
             // hold to pick the tab (or its pair) up, then drag sideways to reorder
             setOnLongClickListener { v -> startTabDrag(dragView ?: v, d); true }
             setOnTouchListener { v, e -> handleTabDrag(dragView ?: v, d, e) }
@@ -2594,6 +2594,7 @@ class MainActivity : ComponentActivity() {
      * any other file opens full width, and the pair stays together for later.
      */
     private fun activate(d: Doc) {
+        hideHome() // showing a file leaves Zen's home
         val before = active
         if (d !== before) captureShot() // a small picture of the file being left, for the overview
         if (inPair(d)) {
@@ -3720,6 +3721,59 @@ class MainActivity : ComponentActivity() {
 
     // ---------------- 3 or 4 finger swipe: the next / previous open file ----------------
 
+    // ---- home (swipe down with 3+ fingers): the ensō, with only Open / New and the open files in the top bar ----
+
+    /** Top bar pills that the home hides. */
+    private val homeHides = ArrayList<View>()
+    private var homeView: View? = null
+    /** What the home hid, with how it was, to put it back exactly. */
+    private val homeRestore = ArrayList<Pair<View, Int>>()
+    private var homeFocus = 0
+
+    private fun showHome() {
+        if (homeView != null) return
+        val row = paneRowView ?: return
+        val stage = row.parent as? ViewGroup ?: return
+        window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        dropSelection()
+        if (::searchBar.isInitialized && searchBar.visibility == View.VISIBLE) toggleSearch()
+        if (pagesPanel.visibility == View.VISIBLE) togglePages()
+        // the top bar must show (it's hidden in full focus mode); focus mode comes back when a file is shown
+        homeFocus = focusLevel
+        if (focusLevel == 2) setFocusLevel(0)
+        val cover = FrameLayout(this).apply {
+            setBackgroundColor(BG)
+            isClickable = true // the pages underneath can't be touched
+            alpha = 0f
+        }
+        val dm = resources.displayMetrics
+        val size = (minOf(row.width, row.height) * 0.84f).toInt().coerceAtMost((520 * dm.density).toInt())
+        cover.addView(ImageView(this).apply { setImageResource(R.drawable.ic_launcher_fg) },
+            FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+        stage.addView(cover, stage.indexOfChild(row) + 1, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        homeView = cover
+        cover.animate().alpha(1f).setDuration(220).start()
+        homeRestore.clear()
+        smoothLayout()
+        for (v in homeHides + listOf(paletteBox, pageBadge.parent as View)) {
+            homeRestore.add(v to v.visibility)
+            v.visibility = View.GONE
+        }
+    }
+
+    /** Back from the home to the file shown. */
+    private fun hideHome() {
+        val cover = homeView ?: return
+        homeView = null
+        smoothLayout()
+        for ((v, vis) in homeRestore) v.visibility = vis
+        homeRestore.clear()
+        if (homeFocus == 2) setFocusLevel(2)
+        cover.animate().cancel()
+        cover.animate().alpha(0f).setDuration(200).withEndAction { (cover.parent as? ViewGroup)?.removeView(cover) }.start()
+    }
+
     /** This swipe went up and opened the overview (not a slide). */
     private var swipeUp = false
 
@@ -3866,7 +3920,7 @@ class MainActivity : ComponentActivity() {
             if (closing) return@close
             closing = true
             overviewView = null
-            if (chosen in units.indices && chosen != shownAt && docs.contains(units[chosen][0])) {
+            if (chosen in units.indices && (chosen != shownAt || homeView != null) && docs.contains(units[chosen][0])) {
                 activate(units[chosen][0]) // underneath, while the overview covers it
             }
             for ((k, c) in cards.withIndex()) {
@@ -3934,7 +3988,7 @@ class MainActivity : ComponentActivity() {
             MotionEvent.ACTION_POINTER_DOWN -> {
                 val k = ev.actionIndex
                 swipeStart.put(ev.getPointerId(k), rawOf(ev, k))
-                if (!swiping && overviewView == null && fingers(ev) >= 3 && !hasPen(ev) && docs.size > 1) {
+                if (!swiping && overviewView == null && fingers(ev) >= 3 && !hasPen(ev) && docs.isNotEmpty()) {
                     swiping = true
                     swipeSwitched = false
                     // the fingers start counting from here
@@ -3962,7 +4016,19 @@ class MainActivity : ComponentActivity() {
                 val dx = sx / n
                 val dy = sy / n
                 if (!swipeSwitched) {
-                    if (dy < -dp(60) && -dy > 1.5f * kotlin.math.abs(dx)) {
+                    if (dy > dp(60) && dy > 1.5f * kotlin.math.abs(dx)) {
+                        // a swipe down: Zen's home, with only Open / New and the open files
+                        swipeSwitched = true
+                        swipeUp = true
+                        showHome()
+                    } else if (homeView != null) {
+                        // on the home: only up (overview) and down
+                        if (dy < -dp(60) && -dy > 1.5f * kotlin.math.abs(dx)) {
+                            swipeSwitched = true
+                            swipeUp = true
+                            showOverview()
+                        }
+                    } else if (dy < -dp(60) && -dy > 1.5f * kotlin.math.abs(dx)) {
                         // a swipe up shows every open file to pick from
                         swipeSwitched = true
                         swipeUp = true
