@@ -3759,7 +3759,7 @@ class MainActivity : ComponentActivity() {
         val stage = row.parent as? ViewGroup ?: return
         captureShot()
         val units = tabUnits()
-        if (units.isEmpty()) return
+        if (units.isEmpty() || stage.width <= 0) return
         window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
         val sw = stage.width.toFloat()
         // one row, five cards across the screen; more are reached by sliding the row
@@ -3768,30 +3768,31 @@ class MainActivity : ComponentActivity() {
         val aspect = if (row.width > 0) row.height.toFloat() / row.width else 0.65f
         val imgH = (cardW * aspect).toInt()
 
+        val dim = android.graphics.drawable.ColorDrawable(0xE6000000.toInt()).apply { alpha = 0 }
         val root = FrameLayout(this).apply {
-            setBackgroundColor(0xE6000000.toInt())
-            alpha = 0f
+            background = dim
             isClickable = true
         }
-        lateinit var close: () -> Unit
-        root.setOnClickListener { close() }
+        var closing = false
+        lateinit var close: (Int) -> Unit // index of the chosen card, or -1 for none
+        root.setOnClickListener { close(-1) }
         val scroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             clipToPadding = false
             isFillViewport = true
-            setOnClickListener { close() }
+            setOnClickListener { close(-1) }
         }
         val line = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            // fewer than five: centred
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER // fewer than five: centred
             setPadding(gap, 0, gap, 0)
             isClickable = true
-            setOnClickListener { close() }
+            setOnClickListener { close(-1) }
         }
         scroll.addView(line, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         val cards = ArrayList<View>()
+        val pics = ArrayList<View>()
         var shownAt = 0
         for ((k, unit) in units.withIndex()) {
             val shown = unit.any { it === active }
@@ -3800,10 +3801,7 @@ class MainActivity : ComponentActivity() {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
                 isClickable = true
-                setOnClickListener {
-                    close()
-                    if (docs.contains(unit[0]) && !shown) activate(unit[0])
-                }
+                setOnClickListener { close(k) }
             }
             val shot = docShots[unit[0].id]
             val pic: View = if (shot != null && !shot.isRecycled) ImageView(this).apply {
@@ -3838,25 +3836,109 @@ class MainActivity : ComponentActivity() {
             line.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 if (k > 0) marginStart = gap
             })
+            card.alpha = 0f // they appear with the opening animation
             cards.add(card)
+            pics.add(pic)
         }
         // the file on screen starts in view
-        if (shownAt >= 5) scroll.post { scroll.scrollTo(gap + (shownAt - 2) * (cardW + gap), 0) }
+        if (shownAt >= 5) scroll.scrollTo(gap + (shownAt - 2) * (cardW + gap), 0)
         stage.addView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         overviewView = root
-        // fades in while the cards settle from slightly larger
-        root.animate().alpha(1f).setDuration(200).start()
-        for (c in cards) {
-            c.scaleX = 1.08f; c.scaleY = 1.08f
-            c.animate().scaleX(1f).scaleY(1f).setDuration(260)
-                .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+
+        /** Where [v] sits inside the overview (px). */
+        fun rectIn(v: View): android.graphics.RectF {
+            val a = IntArray(2); val b = IntArray(2)
+            v.getLocationInWindow(a); root.getLocationInWindow(b)
+            val x = (a[0] - b[0]).toFloat(); val y = (a[1] - b[1]).toFloat()
+            return android.graphics.RectF(x, y, x + v.width, y + v.height)
         }
-        close = {
-            if (overviewView === root) {
-                overviewView = null
-                root.isClickable = false
-                root.animate().alpha(0f).setDuration(160).withEndAction { (root.parent as? ViewGroup)?.removeView(root) }.start()
+        /** A picture covering the whole overview, scaled down onto [r] when [t] = 1. */
+        fun place(fly: View, r: android.graphics.RectF, t: Float) {
+            val w = root.width.toFloat().coerceAtLeast(1f)
+            val h = root.height.toFloat().coerceAtLeast(1f)
+            fly.scaleX = 1f + (r.width() / w - 1f) * t
+            fly.scaleY = 1f + (r.height() / h - 1f) * t
+            fly.translationX = r.left * t
+            fly.translationY = r.top * t
+        }
+        fun flyer(bmp: android.graphics.Bitmap): ImageView = ImageView(this).apply {
+            setImageBitmap(bmp)
+            scaleType = ImageView.ScaleType.FIT_XY
+            pivotX = 0f; pivotY = 0f
+            clipToOutline = true
+            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+            background = GradientDrawable().apply { cornerRadius = dp(8).toFloat(); setColor(0xFF1C1C1E.toInt()) }
+            root.addView(this, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        }
+        val ease = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+
+        // opening: the screen shrinks into its card while the dark fades in and the other cards rise into place
+        val full = try {
+            android.graphics.Bitmap.createBitmap(row.width, row.height, android.graphics.Bitmap.Config.ARGB_8888)
+                .also { row.draw(android.graphics.Canvas(it)) }
+        } catch (t: Throwable) {
+            null
+        }
+        val openFly = full?.let { flyer(it) }
+        root.post {
+            val target = rectIn(pics[shownAt])
+            val anim = android.animation.ValueAnimator.ofFloat(0f, 1f)
+            anim.duration = 340
+            anim.interpolator = ease
+            anim.addUpdateListener {
+                val t = it.animatedValue as Float
+                dim.alpha = (255 * t).toInt()
+                openFly?.let { f -> place(f, target, t) }
             }
+            anim.addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: android.animation.Animator) {
+                    cards[shownAt].alpha = 1f
+                    openFly?.let { root.removeView(it) }
+                    full?.recycle()
+                }
+            })
+            anim.start()
+            for ((k, c) in cards.withIndex()) {
+                if (k == shownAt) continue
+                c.translationY = dp(40).toFloat()
+                c.scaleX = 0.92f; c.scaleY = 0.92f
+                c.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
+                    .setStartDelay(80L + 30L * kotlin.math.abs(k - shownAt)).setDuration(300).setInterpolator(ease).start()
+            }
+        }
+
+        // closing: the chosen card grows back into the screen while the rest fades away
+        close = close@{ chosen ->
+            if (closing) return@close
+            closing = true
+            overviewView = null
+            val pick = if (chosen in units.indices) chosen else shownAt
+            val unit = units[pick]
+            if (pick != shownAt && docs.contains(unit[0])) activate(unit[0]) // underneath, while the overview covers it
+            val r = rectIn(pics[pick])
+            val bmp = docShots[unit[0].id]?.takeIf { !it.isRecycled }
+            val fly = bmp?.let { flyer(it) }
+            fly?.let { place(it, r, 1f) }
+            cards[pick].alpha = 0f
+            for (c in cards) c.animate().cancel()
+            for ((k, c) in cards.withIndex()) if (k != pick) c.animate().alpha(0f).scaleX(0.92f).scaleY(0.92f).setStartDelay(0).setDuration(200).start()
+            val anim = android.animation.ValueAnimator.ofFloat(1f, 0f)
+            anim.duration = 320
+            anim.interpolator = ease
+            anim.addUpdateListener {
+                val t = it.animatedValue as Float
+                dim.alpha = (255 * t).toInt()
+                fly?.let { f -> place(f, r, t) }
+            }
+            anim.addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(a: android.animation.Animator) {
+                    // the card's picture was the live screen a moment ago: fade it into the real one
+                    if (fly != null) root.animate().alpha(0f).setDuration(120)
+                        .withEndAction { (root.parent as? ViewGroup)?.removeView(root) }.start()
+                    else (root.parent as? ViewGroup)?.removeView(root)
+                }
+            })
+            anim.start()
         }
     }
 
