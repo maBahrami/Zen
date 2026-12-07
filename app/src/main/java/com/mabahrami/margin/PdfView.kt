@@ -62,7 +62,12 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         /** The pen is on the glass but barely pressing (it may still be hovering): ink waits for real pressure. */
         private const val MODE_PEN_WAIT = 10
         /** Pen pressure (0..1) needed before a stroke starts, so a pen hovering just above the glass doesn't draw. */
-        private const val PEN_MIN_PRESSURE = 0.20f
+        private const val PEN_MIN_PRESSURE = 0.07f
+        /**
+         * Below this a stroke ends, as if the pen had lifted: near the speaker magnets the S Pen can keep
+         * reporting a faint "touch" after it leaves the glass, which otherwise drew on.
+         */
+        private const val PEN_LIFT_PRESSURE = 0.04f
 
         const val FAST_RIGHT = 0
         const val FAST_LEFT = 1
@@ -3227,7 +3232,27 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
                     if (idx >= 0) {
                         val ex = e.getX(idx)
                         val ey = e.getY(idx)
-                        if (mode == MODE_INK && snapped != 0) {
+                        // the pen let go of the glass (pressure gone) though Android still calls it a touch:
+                        // the stroke ends there, and a new one starts if it presses again
+                        val faint = mode == MODE_INK && liveHasPressure && run {
+                            var f = false
+                            for (h in 0 until e.historySize) if (e.getHistoricalPressure(idx, h) < PEN_LIFT_PRESSURE) { f = true; break }
+                            f || e.getPressure(idx) < PEN_LIFT_PRESSURE
+                        }
+                        if (faint) {
+                            if (snapped == 0) {
+                                // keep the points drawn while it still pressed
+                                for (h in 0 until e.historySize) {
+                                    val p = e.getHistoricalPressure(idx, h)
+                                    if (p < PEN_LIFT_PRESSURE) break
+                                    curPressure = p
+                                    penPoint(d, e.getHistoricalX(idx, h), e.getHistoricalY(idx, h))
+                                }
+                            }
+                            finishPen(d)
+                            if (mode == MODE_NONE) mode = MODE_PEN_WAIT
+                            invalidate()
+                        } else if (mode == MODE_INK && snapped != 0) {
                             if (snapped == 1) moveSnappedLineEnd(d, ex, ey)
                         } else {
                             for (h in 0 until e.historySize) {
