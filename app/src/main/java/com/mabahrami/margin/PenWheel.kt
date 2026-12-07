@@ -308,6 +308,24 @@ class PenWheel(context: Context) : View(context) {
     }
 
     private var pressedStep = 0
+
+    /** One step thinner (-1) / thicker (+1), with the width shown next to the thumb for a moment. */
+    private fun doStep(step: Int) {
+        showLabel = true
+        setStop((stop + step).coerceIn(0, steps - 1))
+        removeCallbacks(hideLabel)
+        postDelayed(hideLabel, 900)
+        invalidate()
+    }
+
+    /** While − or + is held: a step every 80 ms. */
+    private val stepRepeat: Runnable = object : Runnable {
+        override fun run() {
+            if (pressedStep == 0 || closing) return
+            doStep(pressedStep)
+            postDelayed(this, 80)
+        }
+    }
     /** Show the width label after a − / + step (for a moment). */
     private var showLabel = false
     private val hideLabel = Runnable { showLabel = false; invalidate() }
@@ -625,6 +643,10 @@ class PenWheel(context: Context) : View(context) {
             MotionEvent.ACTION_DOWN -> {
                 pressedStep = stepAt(e.x, e.y)
                 if (pressedStep != 0) {
+                    // one step now, then more for as long as it's held
+                    doStep(pressedStep)
+                    removeCallbacks(stepRepeat)
+                    postDelayed(stepRepeat, 400)
                     invalidate()
                     return true
                 }
@@ -636,6 +658,11 @@ class PenWheel(context: Context) : View(context) {
                 invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
+                if (pressedStep != 0) {
+                    // slid off the button: the repeating stops
+                    if (stepAt(e.x, e.y) != pressedStep) { pressedStep = 0; removeCallbacks(stepRepeat); invalidate() }
+                    return true
+                }
                 if (dragging) setStop(sliderAt(e.x, e.y, true))
                 else {
                     val h = hit(e.x, e.y)
@@ -646,15 +673,9 @@ class PenWheel(context: Context) : View(context) {
             }
             MotionEvent.ACTION_UP -> {
                 if (pressedStep != 0) {
-                    // one step thinner / thicker; the wheel stays open
-                    val step = pressedStep
+                    // the steps were made while it was held; the wheel stays open
                     pressedStep = 0
-                    if (stepAt(e.x, e.y) == step) {
-                        showLabel = true // the width shows next to the thumb for a moment
-                        setStop((stop + step).coerceIn(0, steps - 1))
-                        removeCallbacks(hideLabel)
-                        postDelayed(hideLabel, 900)
-                    }
+                    removeCallbacks(stepRepeat)
                     invalidate()
                     return true
                 }
@@ -687,6 +708,7 @@ class PenWheel(context: Context) : View(context) {
             }
             MotionEvent.ACTION_CANCEL -> {
                 pressedStep = 0
+                removeCallbacks(stepRepeat)
                 pressed = null
                 dragging = false
                 close()

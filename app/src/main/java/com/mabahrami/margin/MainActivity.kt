@@ -747,7 +747,7 @@ class MainActivity : ComponentActivity() {
         }
         palette.addView(strip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         palette.addView(divider(), palDivider())
-        palette.addView(iconButton(R.drawable.ic_minus, "Thinner") { stepWidth(-1) }, LinearLayout.LayoutParams(dp(28), dp(34)))
+        palette.addView(holdRepeat(iconButton(R.drawable.ic_minus, "Thinner") { }) { stepWidth(-1) }, LinearLayout.LayoutParams(dp(28), dp(34)))
         val seek = SeekBar(this).apply {
             max = 39 // pen: 40 stops (0.25 .. 10 pt); setTool() sets the highlighter's own count
             setPadding(dp(11), dp(10), dp(11), dp(10))
@@ -785,7 +785,7 @@ class MainActivity : ComponentActivity() {
         seek.progress = ((prefs.getFloat("width", 1.5f) / 0.25f).roundToInt() - 1).coerceIn(0, 39)
         widthSeek = seek
         palette.addView(seek, LinearLayout.LayoutParams(dp(140), ViewGroup.LayoutParams.WRAP_CONTENT))
-        palette.addView(iconButton(R.drawable.ic_plus, "Thicker") { stepWidth(1) }, LinearLayout.LayoutParams(dp(28), dp(34)))
+        palette.addView(holdRepeat(iconButton(R.drawable.ic_plus, "Thicker") { }) { stepWidth(1) }, LinearLayout.LayoutParams(dp(28), dp(34)))
         widthLabel = TextView(this).apply {
             textSize = 11f
             setTextColor(TEXT_DIM)
@@ -1116,6 +1116,37 @@ class MainActivity : ComponentActivity() {
     }
 
     /** − / + buttons. */
+    /** [v] does [action] once when pressed, then again every 80 ms for as long as it's held. */
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    private fun <T : View> holdRepeat(v: T, action: () -> Unit): T {
+        val repeat = object : Runnable {
+            override fun run() {
+                if (!v.isPressed) return
+                action()
+                v.postDelayed(this, 80)
+            }
+        }
+        v.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(true)
+                    v.isPressed = true
+                    action()
+                    v.postDelayed(repeat, 400)
+                }
+                MotionEvent.ACTION_MOVE -> if (e.x < 0 || e.y < 0 || e.x > v.width || e.y > v.height) {
+                    v.isPressed = false; v.removeCallbacks(repeat)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    v.isPressed = false
+                    v.removeCallbacks(repeat)
+                }
+            }
+            true
+        }
+        return v
+    }
+
     private fun stepWidth(dir: Int) {
         val unit = widthStep()
         val w = pdfView.penWidth
