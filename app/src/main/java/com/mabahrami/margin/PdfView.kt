@@ -636,8 +636,69 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
     private class PageBmp(val bmp: Bitmap, val scale: Float)
 
     private val cache = object : LruCache<Long, PageBmp>(CACHE_BYTES) {
-        override fun sizeOf(key: Long, value: PageBmp): Int = value.bmp.byteCount
+        override fun sizeOf(key: Long, value: PageBmp): Int = value.bmp.allocationByteCount
+        override fun entryRemoved(evicted: Boolean, key: Long, oldValue: PageBmp, newValue: PageBmp?) {
+            // pushed out by a newer picture (or replaced by one): its memory can serve the next render
+            if (!noPool && (evicted || newValue != null)) pool.release(oldValue.bmp)
+        }
     }
+
+    /** While freeing memory (app in the background, system short of memory): nothing is kept for reuse. */
+    private var noPool = false
+
+    /**
+     * Page pictures that left the caches, kept for a moment and then reused for new renders instead of
+     * allocating fresh memory each time (zooming makes many large ones, and freeing them all made memory swing
+     * and the processor work). A picture is only reused after it has been out of the cache for a second: every
+     * removal that hands one in is followed by a redraw, so by then nothing on screen still shows it.
+     * Taken on the render thread, handed in on the main thread.
+     */
+    private class BitmapPool(private val maxBytes: Long) {
+        private class Entry(val bmp: Bitmap, val at: Long)
+        private val list = ArrayList<Entry>()
+        private var bytes = 0L
+
+        @Synchronized fun release(bmp: Bitmap) {
+            if (bmp.isRecycled || !bmp.isMutable || bmp.config != Bitmap.Config.ARGB_8888) return
+            val n = bmp.allocationByteCount.toLong()
+            if (n > maxBytes) return
+            list.add(Entry(bmp, SystemClock.uptimeMillis()))
+            bytes += n
+            // the oldest go back to the system when there are too many
+            while (bytes > maxBytes && list.isNotEmpty()) bytes -= list.removeAt(0).bmp.allocationByteCount
+        }
+
+        /** A rested picture big enough for [w] × [h] (and not much bigger), resized to it; null if none. */
+        @Synchronized fun take(w: Int, h: Int): Bitmap? {
+            val need = w.toLong() * h * 4
+            val now = SystemClock.uptimeMillis()
+            var best = -1
+            for ((k, e) in list.withIndex()) {
+                val a = e.bmp.allocationByteCount.toLong()
+                if (now - e.at < 1000 || a < need || a > need * 2) continue
+                if (best < 0 || a < list[best].bmp.allocationByteCount) best = k
+            }
+            if (best < 0) return null
+            val e = list.removeAt(best)
+            bytes -= e.bmp.allocationByteCount
+            return try {
+                e.bmp.reconfigure(w, h, Bitmap.Config.ARGB_8888)
+                e.bmp
+            } catch (t: Throwable) {
+                null
+            }
+        }
+
+        @Synchronized fun clear() {
+            list.clear()
+            bytes = 0L
+        }
+    }
+
+    private val pool = BitmapPool(64L * 1024 * 1024)
+
+    /** Render thread: a picture of [w] × [h] for a new render, reused when one is free. */
+    private fun newBitmap(w: Int, h: Int): Bitmap = pool.take(w, h) ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     private val pending = HashSet<Long>()
     private var generation = 0
 
@@ -646,7 +707,10 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
     private class Detail(val bmp: Bitmap, val scale: Float, val l: Float, val t: Float, val r: Float, val b: Float)
 
     private val detailCache = object : LruCache<Long, Detail>(DETAIL_BYTES) {
-        override fun sizeOf(key: Long, value: Detail): Int = value.bmp.byteCount
+        override fun sizeOf(key: Long, value: Detail): Int = value.bmp.allocationByteCount
+        override fun entryRemoved(evicted: Boolean, key: Long, oldValue: Detail, newValue: Detail?) {
+            if (!noPool && (evicted || newValue != null)) pool.release(oldValue.bmp)
+        }
     }
     private val detailPending = HashSet<Long>()
     private val detailDst = RectF()
@@ -1666,14 +1730,21 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
      * still quick. [all] = true (the system is short of memory): everything goes.
      */
     fun trimCache(all: Boolean = true) {
-        detailCache.evictAll()
-        if (all) {
-            cache.evictAll()
-            imgCache.evictAll()
-        } else {
-            cache.trimToSize(cache.maxSize() / 4)
-            imgCache.trimToSize(imgCache.maxSize() / 4)
+        noPool = true
+        try {
+            detailCache.evictAll()
+            if (all) {
+                cache.evictAll()
+                imgCache.evictAll()
+            } else {
+                cache.trimToSize(cache.maxSize() / 4)
+                imgCache.trimToSize(imgCache.maxSize() / 4)
+            }
+        } finally {
+            noPool = false
         }
+        pool.clear()
+        invalidate()
     }
 
     /** Side by side: each view gets a share (0..1] of the normal bitmap memory, so two views together never use more. */
@@ -1682,6 +1753,7 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         cache.resize(max(32 * 1024 * 1024, (CACHE_BYTES * f).toInt()))
         imgCache.resize(max(16 * 1024 * 1024, (IMG_CACHE_BYTES * f).toInt()))
         imgFailed.clear()
+        invalidate() // pictures it pushed out may be reused: nothing on screen may still show them
     }
 
     // ======================= layout =======================
@@ -2538,7 +2610,7 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
                 val bmp: Bitmap? = if (d.closed) null else try {
                     val rnd = d.sources.getOrNull(file)?.renderer
                     if (rnd == null) null else {
-                        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        val out = newBitmap(w, h)
                         out.eraseColor(Color.WHITE)
                         val pg = rnd.openPage(src)
                         try {
@@ -2582,7 +2654,7 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         if (d.closed) return null
         val r = d.sources.getOrNull(file)?.renderer ?: return null
         return try {
-            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val bmp = newBitmap(w, h)
             bmp.eraseColor(Color.WHITE)
             val pg = r.openPage(src)
             try {
