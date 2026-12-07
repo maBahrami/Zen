@@ -2243,20 +2243,31 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         }
     }
 
+    /**
+     * The image's picture, decoded only as large as it shows on screen (in power-of-two steps up to
+     * [IMG_SCREEN_SIDE]), so several large photos fit in the cache instead of pushing each other out and
+     * reloading over and over. While a sharper one is being decoded, a copy at another size is drawn.
+     */
     private fun imageBitmap(d: Doc, im: ImageItem): Bitmap? {
         val f = File(d.dir, im.file)
-        val key = f.path
+        val path = f.path
+        // how many pixels the whole (uncropped) picture needs at this zoom
+        val fw = (im.cr - im.cl).coerceAtLeast(0.01f)
+        val fh = (im.cb - im.ct).coerceAtLeast(0.01f)
+        val need = max(im.w / fw, im.h / fh) * d.scale
+        var side = 256
+        while (side < need && side < IMG_SCREEN_SIDE) side *= 2
+        val key = "$path@$side"
         imgCache.get(key)?.let { return it }
         if (imgPending.add(key)) {
-            val gen = generation
             try {
                 renderExec.execute {
-                    val bmp = Pics.decodeForScreen(f, IMG_SCREEN_SIDE)
+                    val bmp = Pics.decodeForScreen(f, side)
                     post {
-                        if (gen != generation) return@post
                         imgPending.remove(key)
                         if (bmp != null) {
                             imgCache.put(key, bmp)
+                            imgSides.getOrPut(path) { HashSet() }.add(side)
                             invalidate()
                         }
                     }
@@ -2265,8 +2276,24 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
                 imgPending.remove(key)
             }
         }
-        return null
+        // meanwhile: the nearest size already decoded (larger first)
+        val have = imgSides[path] ?: return null
+        var best: Bitmap? = null
+        var bestSide = 0
+        val it = have.iterator()
+        while (it.hasNext()) {
+            val sd = it.next()
+            val b = imgCache.get("$path@$sd")
+            if (b == null) { it.remove(); continue }
+            val better = best == null || (sd > side) != (bestSide > side) && sd > side ||
+                (sd > side) == (bestSide > side) && kotlin.math.abs(sd - side) < kotlin.math.abs(bestSide - side)
+            if (better) { best = b; bestSide = sd }
+        }
+        return best
     }
+
+    /** The sizes of each image (by path) that have been decoded (some may have left the cache since). */
+    private val imgSides = HashMap<String, MutableSet<Int>>()
 
     private fun bucketFor(page: Page, s: Float): Float {
         var b = LEVELS[LEVELS.size - 1]
