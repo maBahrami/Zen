@@ -1681,6 +1681,7 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         val f = share.coerceIn(0.1f, 1f)
         cache.resize(max(32 * 1024 * 1024, (CACHE_BYTES * f).toInt()))
         imgCache.resize(max(16 * 1024 * 1024, (IMG_CACHE_BYTES * f).toInt()))
+        imgFailed.clear()
     }
 
     // ======================= layout =======================
@@ -2264,11 +2265,14 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         val fw = (im.cr - im.cl).coerceAtLeast(0.01f)
         val fh = (im.cb - im.ct).coerceAtLeast(0.01f)
         val need = max(im.w / fw, im.h / fh) * d.scale
+        // never larger than a quarter of the cache can hold (a 4:3 picture of side² · 3/4 · 4 bytes): a picture
+        // too big for the cache would be dropped right after decoding, and decoded again on every frame
+        val maxSide = kotlin.math.sqrt(imgCache.maxSize() / 4.0 / 3.0).toInt()
         var side = 256
-        while (side < need && side < IMG_SCREEN_SIDE) side *= 2
+        while (side < need && side * 2 <= maxSide && side < IMG_SCREEN_SIDE) side *= 2
         val key = "$path@$side"
         imgCache.get(key)?.let { return it }
-        if (imgPending.add(key)) {
+        if (key !in imgFailed && imgPending.add(key)) {
             try {
                 renderExec.execute {
                     val bmp = Pics.decodeForScreen(f, side)
@@ -2276,9 +2280,13 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
                         imgPending.remove(key)
                         if (bmp != null) {
                             imgCache.put(key, bmp)
-                            imgSides.getOrPut(path) { HashSet() }.add(side)
-                            invalidate()
-                        }
+                            if (imgCache.get(key) == null) {
+                                imgFailed.add(key) // didn't fit after all: don't keep trying (a smaller one is drawn)
+                            } else {
+                                imgSides.getOrPut(path) { HashSet() }.add(side)
+                                invalidate()
+                            }
+                        } else imgFailed.add(key) // unreadable: no endless retries
                     }
                 }
             } catch (e: Exception) {
@@ -2303,6 +2311,8 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
 
     /** The sizes of each image (by path) that have been decoded (some may have left the cache since). */
     private val imgSides = HashMap<String, MutableSet<Int>>()
+    /** Image sizes that couldn't be decoded or kept (not asked for again until the cache is resized or cleared). */
+    private val imgFailed = HashSet<String>()
 
     private fun bucketFor(page: Page, s: Float): Float {
         var b = LEVELS[LEVELS.size - 1]
