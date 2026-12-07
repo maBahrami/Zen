@@ -62,7 +62,7 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         /** The pen is on the glass but barely pressing (it may still be hovering): ink waits for real pressure. */
         private const val MODE_PEN_WAIT = 10
         /** Pen pressure (0..1) needed before a stroke starts, so a pen hovering just above the glass doesn't draw. */
-        private const val PEN_MIN_PRESSURE = 0.03f
+        private const val PEN_MIN_PRESSURE = 0.20f
 
         const val FAST_RIGHT = 0
         const val FAST_LEFT = 1
