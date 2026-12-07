@@ -3974,8 +3974,64 @@ class MainActivity : ComponentActivity() {
                 card.animate().scaleX(1.06f).scaleY(1.06f).setDuration(120).start()
                 true
             }
+            // flick or drag a card up to close that file (or pair)
+            var downRawX = 0f
+            var downRawY = 0f
+            var lifting = false
+            val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
             card.setOnTouchListener { _, e ->
                 val step = (cardW + gap).toFloat()
+                if (!dragging && !closing) {
+                    when (e.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> { downRawX = e.rawX; downRawY = e.rawY; lifting = false }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = e.rawX - downRawX
+                            val dy = e.rawY - downRawY
+                            if (!lifting && -dy > slop * 2 && -dy > kotlin.math.abs(dx) * 1.3f) {
+                                lifting = true
+                                card.cancelLongPress()
+                                card.isPressed = false
+                                card.parent?.requestDisallowInterceptTouchEvent(true)
+                            }
+                            if (lifting) {
+                                val up = minOf(0f, dy)
+                                card.translationY = up
+                                card.alpha = (1f + up / (imgH * 1.6f)).coerceIn(0.2f, 1f)
+                                return@setOnTouchListener true
+                            }
+                        }
+                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (lifting) {
+                            lifting = false
+                            val up = -card.translationY
+                            val unit = units.getOrNull(cards.indexOf(card))
+                            if (e.actionMasked == MotionEvent.ACTION_UP && up > imgH * 0.45f && unit != null) {
+                                if (unit.any { it.unsaved || it.busy }) {
+                                    // unsaved changes: ask first, the usual way (the overview steps aside)
+                                    card.animate().translationY(0f).alpha(1f).setDuration(160).start()
+                                    close(-1)
+                                    for (x in unit) if (docs.contains(x)) confirmClose(x)
+                                } else {
+                                    card.animate().translationY(-root.height.toFloat()).alpha(0f).setDuration(200)
+                                        .withEndAction {
+                                            val k = cards.indexOf(card)
+                                            if (k >= 0) { cards.removeAt(k); units.removeAt(k) }
+                                            line.removeView(card)
+                                            for ((j, v) in cards.withIndex()) {
+                                                (v.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                                                    lp.marginStart = if (j > 0) gap else 0
+                                                    v.layoutParams = lp
+                                                }
+                                            }
+                                            for (x in unit) if (docs.contains(x) && !x.closed) closeDoc(x)
+                                            if (cards.isEmpty()) close(-1)
+                                        }.start()
+                                    window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                                }
+                            } else card.animate().translationY(0f).alpha(1f).setDuration(160).start()
+                            return@setOnTouchListener true
+                        }
+                    }
+                }
                 when (e.actionMasked) {
                     MotionEvent.ACTION_DOWN -> lastRawX = e.rawX
                     MotionEvent.ACTION_MOVE -> if (dragging) {
