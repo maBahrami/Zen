@@ -59,6 +59,10 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         private const val MODE_SEL_SCALE = 8
         /** Dragging the fast-scroll handle on the right edge. */
         private const val MODE_FAST = 9
+        /** The pen is on the glass but barely pressing (it may still be hovering): ink waits for real pressure. */
+        private const val MODE_PEN_WAIT = 10
+        /** Pen pressure (0..1) needed before a stroke starts, so a pen hovering just above the glass doesn't draw. */
+        private const val PEN_MIN_PRESSURE = 0.03f
 
         const val FAST_RIGHT = 0
         const val FAST_LEFT = 1
@@ -3188,6 +3192,36 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
             }
 
             MotionEvent.ACTION_MOVE -> when (mode) {
+                MODE_PEN_WAIT -> {
+                    // ink starts at the first moment the pen presses enough; the samples after it are drawn too
+                    val idx = e.findPointerIndex(penPointerId)
+                    if (idx >= 0) {
+                        val n = e.historySize
+                        var from = -1
+                        for (h in 0..n) {
+                            val p = if (h < n) e.getHistoricalPressure(idx, h) else e.getPressure(idx)
+                            if (p >= PEN_MIN_PRESSURE) { from = h; break }
+                        }
+                        if (from >= 0) {
+                            val sx = if (from < n) e.getHistoricalX(idx, from) else e.getX(idx)
+                            val sy = if (from < n) e.getHistoricalY(idx, from) else e.getY(idx)
+                            val sp = if (from < n) e.getHistoricalPressure(idx, from) else e.getPressure(idx)
+                            startInk(d, e, idx, sx, sy, sp)
+                            if (mode == MODE_INK && snapped == 0) {
+                                for (h in from + 1 until n) {
+                                    curPressure = e.getHistoricalPressure(idx, h)
+                                    penPoint(d, e.getHistoricalX(idx, h), e.getHistoricalY(idx, h))
+                                }
+                                if (from < n) {
+                                    curPressure = e.getPressure(idx)
+                                    penPoint(d, e.getX(idx), e.getY(idx))
+                                }
+                                livePath = strokePath(livePts, liveSize, livePoly, liveStyle, liveWidth); liveInk = null
+                            }
+                            invalidate()
+                        }
+                    }
+                }
                 MODE_INK, MODE_ERASE -> {
                     val idx = e.findPointerIndex(penPointerId)
                     if (idx >= 0) {
@@ -3282,6 +3316,8 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
                     lastFx = focusX; lastFy = focusY
                 } else if ((mode == MODE_INK || mode == MODE_ERASE) && e.getPointerId(idx) == penPointerId) {
                     finishPen(d)
+                } else if (mode == MODE_PEN_WAIT && e.getPointerId(idx) == penPointerId) {
+                    mode = MODE_NONE // lifted without pressing: nothing drawn
                 } else if ((mode == MODE_IMG_MOVE || mode == MODE_IMG_RESIZE) && e.getPointerId(idx) == dragPointerId) {
                     finishDrag(d)
                 } else if (mode == MODE_LASSO && e.getPointerId(idx) == penPointerId) {
@@ -3385,7 +3421,19 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
             eraseAt(d, x, y)
             showEraser(x, y)
         } else {
-            curPressure = e.getPressure(idx)
+            if (e.getToolType(idx) == MotionEvent.TOOL_TYPE_STYLUS && e.getPressure(idx) < PEN_MIN_PRESSURE) {
+                // barely touching (hovering close): no ink until it presses a little
+                mode = MODE_PEN_WAIT
+                return
+            }
+            startInk(d, e, idx, x, y, e.getPressure(idx))
+        }
+    }
+
+    /** Starts the ink stroke at ([x], [y]) with [pressure] (or, off the pages, the + there). */
+    private fun startInk(d: Doc, e: MotionEvent, idx: Int, x: Float, y: Float, pressure: Float) {
+        run {
+            curPressure = pressure
             liveHasPressure = e.getToolType(idx) == MotionEvent.TOOL_TYPE_STYLUS
             tailSize = 0
             predictOn = false
