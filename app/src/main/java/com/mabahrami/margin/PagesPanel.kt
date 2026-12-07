@@ -339,6 +339,26 @@ class PagesPanel(context: Context, private val renderExec: ExecutorService) : Li
         val dark: Boolean,
     )
 
+    /**
+     * A small picture of page [p] of [d] (the page, its margins, images and ink), [tw] px wide, handed to [done]
+     * on the main thread (null if it can't be drawn). The page's contents are copied here, on the main thread.
+     */
+    fun thumbnail(d: Doc, p: Page, tw: Int, done: (Bitmap?) -> Unit) {
+        val snap = Snap(p.file, p.src, p.w, p.h, if (p.isBlank) p.paper else PAPER_BLANK, d.marginPaperOf(p), d.leftOf(p), d.rightOf(p), ArrayList(p.strokes),
+            p.images.map { File(d.dir, it.file) to it.state() }, d.dark)
+        val fullW = snap.mL + snap.w + snap.mR
+        if (fullW <= 0f || tw <= 0) { done(null); return }
+        val th = (tw * snap.h / fullW).toInt().coerceAtLeast(1)
+        try {
+            renderExec.execute {
+                val bmp = render(d, snap, tw, th)
+                post { done(bmp) }
+            }
+        } catch (e: Exception) {
+            done(null)
+        }
+    }
+
     private fun request(d: Doc, p: Page, key: String, tw: Int, th: Int) {
         if (!pending.add(key)) return
         val gen = generation

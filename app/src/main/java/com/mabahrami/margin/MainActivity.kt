@@ -3148,6 +3148,7 @@ class MainActivity : ComponentActivity() {
         }
         d.closed = true
         docShots.remove(d.id)?.recycle()
+        docThumbs.remove(d.id)?.recycle()
         paneA.forgetDoc(d) // its pages leave the caches right away
         paneB.forgetDoc(d)
         searchTexts.keys.removeIf { it.startsWith(d.id + "/") }
@@ -3845,6 +3846,8 @@ class MainActivity : ComponentActivity() {
 
     /** Small pictures of each file (or side-by-side pair, under its left file's id) as last seen. */
     private val docShots = HashMap<String, android.graphics.Bitmap>()
+    /** A drawn page for files not seen yet this session (used until a screen picture exists). */
+    private val docThumbs = HashMap<String, android.graphics.Bitmap>()
     private var overviewView: View? = null
 
     /** Keeps a small picture of what's on screen now, under the shown file (or pair). */
@@ -3925,13 +3928,21 @@ class MainActivity : ComponentActivity() {
             val pic: View = if (shot != null && !shot.isRecycled) ImageView(this).apply {
                 setImageBitmap(shot)
                 scaleType = ImageView.ScaleType.CENTER_CROP
-            } else TextView(this).apply {
-                // not seen yet in this session: just its name on a blank card
-                text = baseName(unit[0].name)
-                textSize = 13f
-                setTextColor(TEXT_DIM)
-                gravity = Gravity.CENTER
-                setPadding(dp(10), dp(10), dp(10), dp(10))
+            } else ImageView(this).apply {
+                // not seen yet in this session: the page it was left at (drawn once, then kept)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                val first = unit[0]
+                val kept = docThumbs[first.id]?.takeIf { !it.isRecycled }
+                if (kept != null) setImageBitmap(kept)
+                else if (first.pageCount > 0) {
+                    val page = first.pages[lastPageOf(first).coerceIn(0, first.pageCount - 1)]
+                    pagesPanel.thumbnail(first, page, cardW) { bmp ->
+                        if (bmp != null && !first.closed) {
+                            docThumbs.put(first.id, bmp)?.recycle()
+                            setImageBitmap(bmp)
+                        }
+                    }
+                }
             }
             val bw = dp(2)
             pic.background = GradientDrawable().apply {
