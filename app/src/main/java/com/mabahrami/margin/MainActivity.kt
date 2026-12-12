@@ -4085,6 +4085,23 @@ class MainActivity : ComponentActivity() {
             var lastRawX = 0f
             var fromIdx = 0
             var slot = 0
+            // resting over another single file's card: it lights up, and letting go there shows the two side by side
+            var hoverOn: View? = null
+            var pairWith: View? = null
+            val armPair = Runnable {
+                val h = hoverOn
+                if (dragging && h != null) {
+                    pairWith = h
+                    window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    h.animate().scaleX(0.9f).scaleY(0.9f).alpha(0.75f).setDuration(140).start()
+                }
+            }
+            fun disarm() {
+                card.removeCallbacks(armPair)
+                pairWith?.animate()?.scaleX(1f)?.scaleY(1f)?.alpha(1f)?.setDuration(140)?.start()
+                pairWith = null
+                hoverOn = null
+            }
             card.setOnLongClickListener {
                 if (closing) return@setOnLongClickListener false
                 dragging = true
@@ -4166,7 +4183,22 @@ class MainActivity : ComponentActivity() {
                             scroll.scrollBy(by, 0)
                             card.translationX += scroll.scrollX - before
                         }
-                        val target = (fromIdx + kotlin.math.round(card.translationX / step).toInt()).coerceIn(0, cards.size - 1)
+                        // a neighbour gives way only once the card is three quarters over it, so there's room to
+                        // rest over its middle (for side by side) first
+                        val rel = card.translationX / step
+                        val moveBy = if (rel >= 0) kotlin.math.floor(rel + 0.25f).toInt() else -kotlin.math.floor(-rel + 0.25f).toInt()
+                        val target = (fromIdx + moveBy).coerceIn(0, cards.size - 1)
+                        // over the middle of another card (both single files)?
+                        val myCx = card.left + card.translationX + card.width / 2f
+                        val myUnit = units.getOrNull(cards.indexOf(card))
+                        val over = cards.firstOrNull { c ->
+                            c !== card && units.getOrNull(cards.indexOf(c))?.size == 1 && myUnit?.size == 1 &&
+                                kotlin.math.abs(c.left + c.translationX + c.width / 2f - myCx) < cardW * 0.22f
+                        }
+                        if (over !== hoverOn) {
+                            disarm()
+                            if (over != null) { hoverOn = over; card.postDelayed(armPair, 400) }
+                        }
                         if (target != slot) {
                             slot = target
                             for ((k, c) in cards.withIndex()) {
@@ -4182,6 +4214,19 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (dragging) {
+                        val partner = if (e.actionMasked == MotionEvent.ACTION_UP) pairWith else null
+                        val partnerDoc = partner?.let { units.getOrNull(cards.indexOf(it))?.get(0) }
+                        val myDoc = units.getOrNull(cards.indexOf(card))?.get(0)
+                        disarm()
+                        if (partnerDoc != null && myDoc != null && partnerDoc !== myDoc) {
+                            // dropped on another file: the two side by side (it on the left, this one on the right)
+                            dragging = false
+                            card.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                            groupPair(partnerDoc, myDoc, focus = myDoc)
+                            saveSession()
+                            close(-1)
+                            return@setOnTouchListener true
+                        }
                         dragging = false
                         val from = fromIdx
                         val to = slot
