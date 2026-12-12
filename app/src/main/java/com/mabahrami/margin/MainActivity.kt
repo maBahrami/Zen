@@ -4045,36 +4045,45 @@ class MainActivity : ComponentActivity() {
             }
             pic.clipToOutline = true
             pic.setPadding(bw, bw, bw, bw)
-            card.addView(pic, LinearLayout.LayoutParams(cardW, imgH))
-            // the name(s) under the card: tap one to rename that file (the tabs and this card follow)
-            val names = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
-            }
+            val frame = FrameLayout(this)
+            frame.addView(pic, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             if (unit.size == 2) {
-                // a side-by-side pair: its icon in front of the names; tap it to show the two separately again
-                names.addView(ImageView(this).apply {
+                // a side-by-side pair: its icon on top of the card, in the middle; tap it to show the two separately
+                frame.addView(ImageView(this).apply {
                     setImageResource(R.drawable.ic_side_by_side)
-                    imageTintList = ColorStateList.valueOf(if (shown) ACCENT else TEXT_DIM)
-                    setPadding(dp(4), dp(4), dp(4), dp(4))
-                    background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, oval(Color.WHITE))
+                    imageTintList = ColorStateList.valueOf(if (shown) ACCENT else TEXT)
+                    setPadding(dp(6), dp(6), dp(6), dp(6))
+                    background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), oval(0xCC1C1C1E.toInt()), null)
+                    elevation = dp(4).toFloat()
                     contentDescription = "Show separately"
                     tooltipText = "Show separately"
                     setOnClickListener {
                         if (closing) return@setOnClickListener
                         val p = pairOf(unit[0]) ?: return@setOnClickListener
-                        // the picture of the pair belonged to both: each card draws its own page instead
-                        for (x in unit) docShots.remove(x.id)
-                        ungroup(p, keep = if (pairOf(active) === p) active else null)
-                        window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                        // the row again, with the two as separate cards
-                        closing = true
-                        overviewView = null
-                        onTabsRebuilt = null
-                        (root.parent as? ViewGroup)?.removeView(root)
-                        showOverview()
+                        ZenBuilder()
+                            .setTitle("Show separately?")
+                            .setMessage("“${baseName(p.left.name)}” and “${baseName(p.right.name)}” will be two separate tabs again.")
+                            .setPositiveButton("Show separately") { _, _ ->
+                                if (pairs.contains(p)) {
+                                    // then straight to one of them (the one in use, or the left one)
+                                    val keep = if (active === p.left || active === p.right) active else p.left
+                                    for (x in unit) docShots.remove(x.id) // the pair's picture belonged to both
+                                    close(-1)
+                                    ungroup(p, keep = keep)
+                                    if (keep != null && docs.contains(keep) && active !== keep) activate(keep)
+                                }
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .create()
+                            .let { compactShow(it, 360) }
                     }
-                }, LinearLayout.LayoutParams(dp(24), dp(24)))
+                }, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(8) })
+            }
+            card.addView(frame, LinearLayout.LayoutParams(cardW, imgH))
+            // the name(s) under the card: tap one to rename that file (the tabs and this card follow)
+            val names = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
             }
             for ((j, doc) in unit.withIndex()) {
                 if (j > 0) names.addView(TextView(this).apply {
@@ -4245,12 +4254,25 @@ class MainActivity : ComponentActivity() {
                         val myDoc = units.getOrNull(cards.indexOf(card))?.get(0)
                         disarm()
                         if (partnerDoc != null && myDoc != null && partnerDoc !== myDoc) {
-                            // dropped on another file: the two side by side (it on the left, this one on the right)
+                            // dropped on another file: everything goes back where it was, then it asks about side by
+                            // side (it on the left, this one on the right)
                             dragging = false
-                            card.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
-                            groupPair(partnerDoc, myDoc, focus = myDoc)
-                            saveSession()
-                            close(-1)
+                            card.elevation = 0f
+                            card.animate().translationX(0f).scaleX(1f).scaleY(1f).setDuration(160).start()
+                            for (c in cards) if (c !== card) c.animate().translationX(0f).setDuration(160).start()
+                            ZenBuilder()
+                                .setTitle("Show side by side?")
+                                .setMessage("“${baseName(partnerDoc.name)}” on the left and “${baseName(myDoc.name)}” on the right, grouped in one tab.")
+                                .setPositiveButton("Show side by side") { _, _ ->
+                                    if (!closing && docs.contains(partnerDoc) && docs.contains(myDoc)) {
+                                        close(-1)
+                                        groupPair(partnerDoc, myDoc, focus = myDoc)
+                                        saveSession()
+                                    }
+                                }
+                                .setNegativeButton("Cancel", null)
+                                .create()
+                                .let { compactShow(it, 360) }
                             return@setOnTouchListener true
                         }
                         dragging = false
