@@ -1706,17 +1706,24 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         }
         // margin pages always slide on their own (also when every page has margins); the rest stays put
         floatLayout = true
+        // the view pans across the most common page width (the narrower one on a tie); a page wider than that
+        // (a landscape page among portrait ones) slides on its own, like a page with margins, so the others
+        // don't drift sideways because of it
+        val counts = HashMap<Int, Int>()
+        for (i in 0 until n) counts[d.pages[i].w] = (counts[d.pages[i].w] ?: 0) + 1
+        val base = counts.entries.maxWithOrNull(compareBy<Map.Entry<Int, Int>> { it.value }.thenByDescending { it.key })
+            ?.key?.toFloat() ?: maxOrig
         val t = FloatArray(n)
         val l = FloatArray(n)
         var y = 0f
         for (i in 0 until n) {
             // as if there were no margins: the original pages are centred under each other
             // (also when every page has margins, of any size and on either side)
-            l[i] = (maxOrig - d.pages[i].w) / 2f - mlOf(d, i)
+            l[i] = (base - d.pages[i].w) / 2f - mlOf(d, i)
             t[i] = y
             y += d.pages[i].h + GAP
         }
-        var cw = maxOrig
+        var cw = base
         if (!floatLayout && n > 0) {
             // every page has margins: they all move together, so the content spans every page's margins
             var minL = Float.MAX_VALUE
@@ -1765,39 +1772,18 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
     }
 
     private fun clamp(d: Doc) {
-        val s = d.scale
-        val ch = contentH * s
+        val cw = contentW * d.scale
+        val ch = contentH * d.scale
+        d.tx = if (cw + 2 * edgePx <= width) (width - cw) / 2f else d.tx.coerceIn(width - cw - edgePx, edgePx)
         d.ty = if (ch + topPx + edgePx <= height) topPx else d.ty.coerceIn(height - ch - edgePx, topPx)
-        // sideways: only as far as the pages on screen reach, so narrow pages that fit don't drift just because
-        // a wider page (a landscape one) is somewhere else in the document
-        var minL = 0f
-        var maxR = contentW
-        val n = min(d.pageCount, min(tops.size, lefts.size))
-        if (n > 0 && s > 0f) {
-            val visTop = -d.ty / s
-            val visBottom = (height - d.ty) / s
-            var l = Float.MAX_VALUE
-            var r = -Float.MAX_VALUE
-            for (i in 0 until n) {
-                val top = tops[i]
-                if (top > visBottom) break
-                if (top + d.pages[i].h < visTop) continue
-                val pl0 = lefts[i] + mlOf(d, i)
-                l = min(l, pl0)
-                r = max(r, pl0 + d.pages[i].w)
-            }
-            if (r > l) { minL = l; maxR = r }
-        }
-        val cw = (maxR - minL) * s
-        d.tx = if (cw + 2 * edgePx <= width) (width - cw) / 2f - minL * s
-        else d.tx.coerceIn(width - maxR * s - edgePx, edgePx - minL * s)
     }
 
     /** How far page [i] may slide (document units) so its margins can be reached; [0, 0] = no sliding. */
     private fun slideLimits(d: Doc, i: Int, out: FloatArray) {
         out[0] = 0f; out[1] = 0f
         if (!floatLayout || i !in 0 until d.pageCount || d.scale <= 0f) return
-        if (pageFullW(d, i) <= d.pages[i].w + 0.01f) return // no margins: stays centred
+        // no margins and no wider than the others: stays centred
+        if (pageFullW(d, i) <= d.pages[i].w + 0.01f && d.pages[i].w <= contentW + 0.01f) return
         val viewL = (edgePx - d.tx) / d.scale
         val viewR = (width - edgePx - d.tx) / d.scale
         val l0 = lefts[i]
@@ -3194,7 +3180,8 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
                     mode = MODE_NAV
                     slidMoved = false
                     slidePage = if (floatLayout) pageAt(d, (e.x - d.tx) / d.scale, (e.y - d.ty) / d.scale) else -1
-                    if (slidePage >= 0 && pageFullW(d, slidePage) <= d.pages[slidePage].w + 0.01f) slidePage = -1
+                    if (slidePage >= 0 && pageFullW(d, slidePage) <= d.pages[slidePage].w + 0.01f &&
+                        d.pages[slidePage].w <= contentW + 0.01f) slidePage = -1
                     interacting = true
                     velocity?.recycle()
                     velocity = VelocityTracker.obtain().also { it.addMovement(e) }
