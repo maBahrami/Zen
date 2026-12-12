@@ -4183,10 +4183,11 @@ class MainActivity : ComponentActivity() {
                             scroll.scrollBy(by, 0)
                             card.translationX += scroll.scrollX - before
                         }
-                        // a neighbour gives way only once the card is three quarters over it, so there's room to
-                        // rest over its middle (for side by side) first
+                        // a card gives way only once the held one has gone a quarter past its middle, so the held
+                        // card can rest over its middle (for side by side) without it moving
                         val rel = card.translationX / step
-                        val moveBy = if (rel >= 0) kotlin.math.floor(rel + 0.25f).toInt() else -kotlin.math.floor(-rel + 0.25f).toInt()
+                        val moveBy = if (rel >= 0) maxOf(0, kotlin.math.floor(rel - 0.25f).toInt())
+                            else -maxOf(0, kotlin.math.floor(-rel - 0.25f).toInt())
                         val target = (fromIdx + moveBy).coerceIn(0, cards.size - 1)
                         // over the middle of another card (both single files)?
                         val myCx = card.left + card.translationX + card.width / 2f
