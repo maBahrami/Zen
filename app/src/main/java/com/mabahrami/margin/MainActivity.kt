@@ -2261,6 +2261,15 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Keeps the active tab visible and updates the tab counter. */
+    /** The overview's name of [d]: a small dot in front while it has unsaved changes, as on its tab. */
+    private fun markUnsaved(tv: TextView, d: Doc, shown: Boolean) {
+        if (d.unsaved) {
+            val dot = oval(if (shown) ACCENT else TEXT_DIM).apply { setBounds(0, 0, dp(6), dp(6)) }
+            tv.setCompoundDrawablesRelative(dot, null, null, null)
+            tv.compoundDrawablePadding = dp(6)
+        } else tv.setCompoundDrawablesRelative(null, null, null, null)
+    }
+
     /** Called after the tabs are rebuilt (the overview keeps its names in step). */
     private var onTabsRebuilt: (() -> Unit)? = null
 
@@ -4116,6 +4125,7 @@ class MainActivity : ComponentActivity() {
                     contentDescription = "Rename ${baseName(doc.name)}"
                     setOnClickListener { if (!closing && docs.contains(doc)) showRenameDialog(doc) }
                 }
+                markUnsaved(nameView, doc, shown)
                 nameLabels.add(nameView to doc)
                 names.addView(nameView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                     if (unit.size == 1) width = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -4342,6 +4352,7 @@ class MainActivity : ComponentActivity() {
         onTabsRebuilt = {
             for ((tv, doc) in nameLabels) {
                 tv.text = baseName(doc.name)
+                markUnsaved(tv, doc, doc === active)
                 tv.contentDescription = "Rename ${baseName(doc.name)}"
             }
         }
