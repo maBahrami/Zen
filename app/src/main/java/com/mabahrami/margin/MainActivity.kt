@@ -4209,7 +4209,7 @@ class MainActivity : ComponentActivity() {
 
         val ease = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
         // opening: the dark fades in over the page (which stays as it is) and the cards rise into place
-        root.post {
+        fun openRowBody() {
             // the file on screen starts in the middle of the row (as far as the row allows)
             scroll.scrollTo((gap + shownAt * (cardW + gap) + cardW / 2 - scroll.width / 2).coerceAtLeast(0), 0)
             android.animation.ValueAnimator.ofInt(0, 255).apply {
@@ -4217,13 +4217,35 @@ class MainActivity : ComponentActivity() {
                 addUpdateListener { dim.alpha = it.animatedValue as Int }
                 start()
             }
-            for ((k, c) in cards.withIndex()) {
-                c.translationY = dp(36).toFloat()
-                c.scaleX = 0.94f; c.scaleY = 0.94f
-                c.animate().alpha(1f).translationY(0f).scaleX(1f).scaleY(1f)
-                    .setStartDelay(40L + 30L * kotlin.math.abs(k - shownAt)).setDuration(300).setInterpolator(ease).start()
+            // the row grows out of the middle of the screen: every card starts there, small, and spreads out
+            // sideways to its place (the farther it goes, the longer it takes)
+            val midX = root.width / 2f
+            for (c in cards) {
+                val cx = c.left + c.width / 2f - scroll.scrollX
+                val dx = midX - cx
+                c.translationX = dx
+                c.scaleX = 0.4f; c.scaleY = 0.4f
+                c.alpha = 0f
+                val far = (kotlin.math.abs(dx) / root.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                c.animate().translationX(0f).scaleX(1f).scaleY(1f).alpha(1f)
+                    .setStartDelay(20L).setDuration((300 + 180 * far).toLong()).setInterpolator(ease).start()
+            }
+            // the + signs come in once the cards are in place
+            for (k in 0 until line.childCount) {
+                val v = line.getChildAt(k)
+                if (v in cards) continue
+                v.alpha = 0f
+                v.animate().alpha(1f).setStartDelay(320L).setDuration(200).start()
             }
         }
+        // once laid out (the cards' places are known), before the first frame is drawn
+        root.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                root.viewTreeObserver.removeOnPreDrawListener(this)
+                openRowBody()
+                return true
+            }
+        })
 
         // closing: the cards sink and fade, then the dark fades away
         close = close@{ chosen ->
@@ -4233,10 +4255,14 @@ class MainActivity : ComponentActivity() {
             if (chosen in units.indices && (units[chosen].none { it === active } || homeView != null) && docs.contains(units[chosen][0])) {
                 activate(units[chosen][0]) // underneath, while the overview covers it
             }
+            // the row draws back into the middle of the screen
+            for (k in 0 until line.childCount) line.getChildAt(k).let { v -> if (v !in cards) v.animate().alpha(0f).setDuration(120).start() }
+            val midX = root.width / 2f
             for ((k, c) in cards.withIndex()) {
                 c.animate().cancel()
-                c.animate().alpha(0f).translationY(dp(24).toFloat()).scaleX(0.94f).scaleY(0.94f)
-                    .setStartDelay(if (k == chosen) 60L else 0L).setDuration(200).setInterpolator(ease).start()
+                val cx = c.left + c.width / 2f - scroll.scrollX
+                c.animate().alpha(0f).translationX(midX - cx).scaleX(0.4f).scaleY(0.4f)
+                    .setStartDelay(if (k == chosen) 40L else 0L).setDuration(240).setInterpolator(ease).start()
             }
             android.animation.ValueAnimator.ofInt(dim.alpha, 0).apply {
                 duration = 240
