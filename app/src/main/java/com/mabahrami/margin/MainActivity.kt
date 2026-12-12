@@ -4083,14 +4083,27 @@ class MainActivity : ComponentActivity() {
             // the name(s) under the card: tap one to rename that file (the tabs and this card follow)
             val names = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER
+                gravity = Gravity.CENTER_VERTICAL
+                if (unit.size == 2) {
+                    // a pair looks as it does in the top bar: one outlined capsule (bluer while it's on screen),
+                    // the side-by-side icon in front, and a thin line between the two names
+                    setPadding(dp(2), dp(2), dp(4), dp(2))
+                    background = GradientDrawable().apply {
+                        cornerRadius = dp(12).toFloat()
+                        setColor(0x14FFFFFF)
+                        setStroke(dp(1), if (shown) 0x800A84FF.toInt() else 0x400A84FF)
+                    }
+                    addView(ImageView(this@MainActivity).apply {
+                        setImageResource(R.drawable.ic_side_by_side)
+                        imageTintList = ColorStateList.valueOf(if (shown) ACCENT else TEXT_DIM)
+                        setPadding(dp(6), dp(5), dp(4), dp(5))
+                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    }, LinearLayout.LayoutParams(dp(26), dp(24)))
+                } else gravity = Gravity.CENTER
             }
             for ((j, doc) in unit.withIndex()) {
-                if (j > 0) names.addView(TextView(this).apply {
-                    text = "  ·  "
-                    textSize = 12f
-                    setTextColor(TEXT_DIM)
-                })
+                if (j > 0) names.addView(View(this).apply { setBackgroundColor(0x40FFFFFF) },
+                    LinearLayout.LayoutParams(1, dp(14)).apply { marginStart = dp(1); marginEnd = dp(1) })
                 val nameView = TextView(this).apply {
                     text = baseName(doc.name)
                     textSize = 12f
