@@ -3129,8 +3129,9 @@ class MainActivity : ComponentActivity() {
         chip.postDelayed({ if (chip.parent != null) hide() }, 4000)
     }
 
-    private fun addDoc(d: Doc, makeActive: Boolean) {
-        docs.add(d)
+    private fun addDoc(d: Doc, makeActive: Boolean, insertBefore: Doc? = null) {
+        val at = if (insertBefore != null && !insertBefore.closed) docs.indexOf(insertBefore) else -1
+        if (at >= 0) docs.add(at, d) else docs.add(d)
         if (makeActive || active == null) activate(d) else rebuildTabs()
     }
 
@@ -3990,10 +3991,11 @@ class MainActivity : ComponentActivity() {
         val line = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER // fewer than four: centred
-            setPadding(gap, 0, gap, 0)
             isClickable = true
             setOnClickListener { close(-1) }
         }
+        /** Puts the cards in the row in their order, with a small + before, between and after them. */
+        var relayoutRow: () -> Unit = {}
         scroll.addView(line, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT))
         root.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         val cards = ArrayList<View>()
@@ -4046,9 +4048,6 @@ class MainActivity : ComponentActivity() {
                 maxLines = 1
                 ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
             }, LinearLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
-            line.addView(card, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                if (k > 0) marginStart = gap
-            })
             card.alpha = 0f // they appear with the opening animation
             cards.add(card)
             // hold a card and move it sideways to reorder the files (the tabs follow). The views keep their places
@@ -4110,13 +4109,7 @@ class MainActivity : ComponentActivity() {
                                         .withEndAction {
                                             val k = cards.indexOf(card)
                                             if (k >= 0) { cards.removeAt(k); units.removeAt(k) }
-                                            line.removeView(card)
-                                            for ((j, v) in cards.withIndex()) {
-                                                (v.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
-                                                    lp.marginStart = if (j > 0) gap else 0
-                                                    v.layoutParams = lp
-                                                }
-                                            }
+                                            relayoutRow()
                                             for (x in unit) if (docs.contains(x) && !x.closed) closeDoc(x)
                                             if (cards.isEmpty()) close(-1)
                                         }.start()
@@ -4171,14 +4164,8 @@ class MainActivity : ComponentActivity() {
                                 val c = cards.removeAt(from); cards.add(to, c)
                                 docs.clear()
                                 for (x in units) docs.addAll(x)
-                                line.removeAllViews()
-                                for ((k, v) in cards.withIndex()) {
-                                    v.animate().cancel()
-                                    if (v !== card) v.translationX = 0f
-                                    line.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                                        if (k > 0) marginStart = gap
-                                    })
-                                }
+                                for (v in cards) if (v !== card) { v.animate().cancel(); v.translationX = 0f }
+                                relayoutRow()
                                 card.translationX -= (to - from) * step
                                 rebuildTabs()
                                 saveSession()
@@ -4192,6 +4179,31 @@ class MainActivity : ComponentActivity() {
             }
             pics.add(pic)
         }
+        relayoutRow = {
+            line.removeAllViews()
+            // a dim + in each gap: a new note right there in the order (before the card after it, or at the end)
+            fun plus(before: Doc?): View = TextView(this).apply {
+                text = "+"
+                textSize = 18f
+                setTextColor(0x59FFFFFF)
+                gravity = Gravity.CENTER
+                background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, oval(Color.WHITE))
+                contentDescription = "New note here"
+                setOnClickListener {
+                    if (closing) return@setOnClickListener
+                    close(-1)
+                    askNewNote(insertBefore = before)
+                }
+            }
+            for (k in 0..cards.size) {
+                line.addView(plus(units.getOrNull(k)?.get(0)), LinearLayout.LayoutParams(gap, imgH))
+                cards.getOrNull(k)?.let { c ->
+                    c.animate().cancel()
+                    line.addView(c, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                }
+            }
+        }
+        relayoutRow()
         stage.addView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         overviewView = root
 
@@ -4465,7 +4477,8 @@ class MainActivity : ComponentActivity() {
         if (!swiping || slideShot != null || edgeHoldFired) return@Runnable
         edgeHoldFired = true
         window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-        askNewNote()
+        // past the first file: the new note goes first; past the last: at the end
+        askNewNote(insertBefore = if (slideDir < 0) tabUnits().firstOrNull()?.get(0) else null)
     }
 
     /** Fingers lifted: finishes the switch if moved far or fast enough, otherwise slides back. */
@@ -5142,7 +5155,8 @@ class MainActivity : ComponentActivity() {
     }
 
     /** New note window: light or dark page, paper, size and orientation, with a live preview. */
-    private fun askNewNote() {
+    /** [insertBefore]: the new note goes just before this file in the order (null: at the end). */
+    private fun askNewNote(insertBefore: Doc? = null) {
         var dark = prefs.getBoolean("newnote_dark", false)
         var paper = prefs.getInt("newnote_paper", PAPER_BLANK).coerceIn(PAPER_BLANK, PAPER_GRID)
         var size = prefs.getInt("newnote_size", 0).coerceIn(0, 1)            // 0 = A4, 1 = A5
@@ -5186,7 +5200,7 @@ class MainActivity : ComponentActivity() {
                 prefs.edit().putBoolean("newnote_dark", dark).putInt("newnote_paper", paper)
                     .putInt("newnote_size", size).putBoolean("newnote_landscape", landscape).apply()
                 val (w, h) = dims()
-                newNote(w, h, paper, dark)
+                newNote(w, h, paper, dark, insertBefore)
             }
             .setNegativeButton("Cancel", null)
             .create()
@@ -5197,7 +5211,7 @@ class MainActivity : ComponentActivity() {
      * A new tab with one blank page of [w] x [h] points and [paper] ruling, shown in dark view if [dark];
      * saved like any other document.
      */
-    private fun newNote(w: Int, h: Int, paper: Int, dark: Boolean) {
+    private fun newNote(w: Int, h: Int, paper: Int, dark: Boolean, insertBefore: Doc? = null) {
         lifecycleScope.launch {
             val id = UUID.randomUUID().toString()
             val dir = File(Store.root(this@MainActivity), id)
@@ -5221,7 +5235,7 @@ class MainActivity : ComponentActivity() {
                 }
                 d.dark = dark
                 d.unsaved = false
-                addDoc(d, true)
+                addDoc(d, true, insertBefore)
                 markDirty(d)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
