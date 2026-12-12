@@ -4051,6 +4051,31 @@ class MainActivity : ComponentActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
             }
+            if (unit.size == 2) {
+                // a side-by-side pair: its icon in front of the names; tap it to show the two separately again
+                names.addView(ImageView(this).apply {
+                    setImageResource(R.drawable.ic_side_by_side)
+                    imageTintList = ColorStateList.valueOf(if (shown) ACCENT else TEXT_DIM)
+                    setPadding(dp(4), dp(4), dp(4), dp(4))
+                    background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, oval(Color.WHITE))
+                    contentDescription = "Show separately"
+                    tooltipText = "Show separately"
+                    setOnClickListener {
+                        if (closing) return@setOnClickListener
+                        val p = pairOf(unit[0]) ?: return@setOnClickListener
+                        // the picture of the pair belonged to both: each card draws its own page instead
+                        for (x in unit) docShots.remove(x.id)
+                        ungroup(p, keep = if (pairOf(active) === p) active else null)
+                        window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                        // the row again, with the two as separate cards
+                        closing = true
+                        overviewView = null
+                        onTabsRebuilt = null
+                        (root.parent as? ViewGroup)?.removeView(root)
+                        showOverview()
+                    }
+                }, LinearLayout.LayoutParams(dp(24), dp(24)))
+            }
             for ((j, doc) in unit.withIndex()) {
                 if (j > 0) names.addView(TextView(this).apply {
                     text = "  ·  "
