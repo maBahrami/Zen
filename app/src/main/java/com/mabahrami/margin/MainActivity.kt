@@ -3750,8 +3750,61 @@ class MainActivity : ComponentActivity() {
             lastTouchX = ev.rawX
             lastTouchY = ev.rawY
         }
+        penGate(ev)?.let { return it }
         if (tabSwipe(ev)) return true
         return super.dispatchTouchEvent(ev)
+    }
+
+    // ---- S Pen pressure gate for everything (buttons, menus): the same thresholds as the ink ----
+    // A pen hovering just above the glass (near the speaker magnets, say) can report a faint touch; it shouldn't
+    // press a button. A touch counts from when it presses past PEN_TOUCH, and ends when it fades below PEN_LIFT.
+    private val PEN_TOUCH = 0.05f
+    private val PEN_LIFT = 0.04f
+    /** 0: not gating; 1: pen down but not pressing yet; 2: pressing (passed on); 3: faded (waiting to press again). */
+    private var penState = 0
+
+    /** Handles a pen-only touch; null when the event goes on as usual, else the result to return. */
+    private fun penGate(ev: MotionEvent): Boolean? {
+        val pen = ev.pointerCount == 1 && ev.getToolType(0) == MotionEvent.TOOL_TYPE_STYLUS
+        fun send(action: Int): Boolean {
+            val c = MotionEvent.obtain(ev)
+            c.action = action
+            val r = super.dispatchTouchEvent(c)
+            c.recycle()
+            return r
+        }
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (!pen) { penState = 0; return null }
+                if (ev.pressure >= PEN_TOUCH) { penState = 2; return null }
+                penState = 1
+                return true // not yet: it may only be hovering
+            }
+            MotionEvent.ACTION_MOVE -> when (penState) {
+                0 -> return null
+                1, 3 -> {
+                    // pressing now: the touch starts here
+                    if (pen && ev.pressure >= PEN_TOUCH) { penState = 2; send(MotionEvent.ACTION_DOWN) }
+                    return true
+                }
+                else -> {
+                    if (!pen) return null
+                    if (ev.pressure < PEN_LIFT) {
+                        // the pen let go (it's still near the glass): the touch ends here
+                        penState = 3
+                        send(MotionEvent.ACTION_UP)
+                        return true
+                    }
+                    return null
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val st = penState
+                penState = 0
+                return if (st == 1 || st == 3) true else null
+            }
+            else -> return if (penState == 1 || penState == 3) true else null
+        }
     }
 
     // ---------------- 3 or 4 finger swipe: the next / previous open file ----------------
