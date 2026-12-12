@@ -4056,38 +4056,6 @@ class MainActivity : ComponentActivity() {
             pic.setPadding(bw, bw, bw, bw)
             val frame = FrameLayout(this)
             frame.addView(pic, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-            if (unit.size == 2) {
-                // a side-by-side pair: its icon on top of the card, in the middle; tap it to show the two separately
-                frame.addView(ImageView(this).apply {
-                    setImageResource(R.drawable.ic_side_by_side)
-                    imageTintList = ColorStateList.valueOf(if (shown) ACCENT else TEXT)
-                    setPadding(dp(6), dp(6), dp(6), dp(6))
-                    background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), oval(0xCC1C1C1E.toInt()), null)
-                    elevation = dp(4).toFloat()
-                    contentDescription = "Show separately"
-                    tooltipText = "Show separately"
-                    setOnClickListener {
-                        if (closing) return@setOnClickListener
-                        val p = pairOf(unit[0]) ?: return@setOnClickListener
-                        ZenBuilder()
-                            .setTitle("Show separately?")
-                            .setMessage("“${baseName(p.left.name)}” and “${baseName(p.right.name)}” will be two separate tabs again.")
-                            .setPositiveButton("Show separately") { _, _ ->
-                                if (pairs.contains(p)) {
-                                    // then straight to one of them (the one in use, or the left one)
-                                    val keep = if (active === p.left || active === p.right) active else p.left
-                                    for (x in unit) docShots.remove(x.id) // the pair's picture belonged to both
-                                    close(-1)
-                                    ungroup(p, keep = keep)
-                                    if (keep != null && docs.contains(keep) && active !== keep) activate(keep)
-                                }
-                            }
-                            .setNegativeButton("Cancel", null)
-                            .create()
-                            .let { compactShow(it, 360) }
-                    }
-                }, FrameLayout.LayoutParams(dp(32), dp(32), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(8) })
-            }
             card.addView(frame, LinearLayout.LayoutParams(cardW, imgH))
             // the name(s) under the card: tap one to rename that file (the tabs and this card follow)
             val names = LinearLayout(this).apply {
@@ -4106,7 +4074,29 @@ class MainActivity : ComponentActivity() {
                         setImageResource(R.drawable.ic_side_by_side)
                         imageTintList = ColorStateList.valueOf(if (shown) ACCENT else TEXT_DIM)
                         setPadding(dp(6), dp(5), dp(4), dp(5))
-                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                        background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, oval(Color.WHITE))
+                        contentDescription = "Show separately"
+                        tooltipText = "Show separately"
+                        // tap: asks, then shows the two as separate tabs and goes to one of them
+                        setOnClickListener {
+                            if (closing) return@setOnClickListener
+                            val p = pairOf(unit[0]) ?: return@setOnClickListener
+                            ZenBuilder()
+                                .setTitle("Show separately?")
+                                .setMessage("“${baseName(p.left.name)}” and “${baseName(p.right.name)}” will be two separate tabs again.")
+                                .setPositiveButton("Show separately") { _, _ ->
+                                    if (pairs.contains(p)) {
+                                        val keep = if (active === p.left || active === p.right) active else p.left
+                                        for (x in unit) docShots.remove(x.id) // the pair's picture belonged to both
+                                        close(-1)
+                                        ungroup(p, keep = keep)
+                                        if (keep != null && docs.contains(keep) && active !== keep) activate(keep)
+                                    }
+                                }
+                                .setNegativeButton("Cancel", null)
+                                .create()
+                                .let { compactShow(it, 360) }
+                        }
                     }, LinearLayout.LayoutParams(dp(26), dp(24)))
                 } else gravity = Gravity.CENTER
             }
