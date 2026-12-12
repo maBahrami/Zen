@@ -2261,7 +2261,11 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Keeps the active tab visible and updates the tab counter. */
+    /** Called after the tabs are rebuilt (the overview keeps its names in step). */
+    private var onTabsRebuilt: (() -> Unit)? = null
+
     private fun afterTabsBuilt() {
+        onTabsRebuilt?.invoke()
         tabCount.text = docs.size.toString()
         tabCount.visibility = if (docs.size >= 2) View.VISIBLE else View.GONE
         tabBar.post { scrollToActiveTab(smooth = true) }
@@ -4000,6 +4004,8 @@ class MainActivity : ComponentActivity() {
         root.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         val cards = ArrayList<View>()
         val pics = ArrayList<View>()
+        /** Each name under a card and its file, so a rename shows here too. */
+        val nameLabels = ArrayList<Pair<TextView, Doc>>()
         var shownAt = 0
         for ((k, unit) in units.withIndex()) {
             val shown = unit.any { it === active }
@@ -4040,14 +4046,36 @@ class MainActivity : ComponentActivity() {
             pic.clipToOutline = true
             pic.setPadding(bw, bw, bw, bw)
             card.addView(pic, LinearLayout.LayoutParams(cardW, imgH))
-            card.addView(TextView(this).apply {
-                text = unit.joinToString("  ·  ") { baseName(it.name) }
-                textSize = 12f
-                setTextColor(if (shown) TEXT else 0xFFD1D1D6.toInt())
+            // the name(s) under the card: tap one to rename that file (the tabs and this card follow)
+            val names = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
-            }, LinearLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+            }
+            for ((j, doc) in unit.withIndex()) {
+                if (j > 0) names.addView(TextView(this).apply {
+                    text = "  ·  "
+                    textSize = 12f
+                    setTextColor(TEXT_DIM)
+                })
+                val nameView = TextView(this).apply {
+                    text = baseName(doc.name)
+                    textSize = 12f
+                    setTextColor(if (shown) TEXT else 0xFFD1D1D6.toInt())
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                    setPadding(dp(6), dp(4), dp(6), dp(4))
+                    background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, rounded(Color.WHITE, 6))
+                    contentDescription = "Rename ${baseName(doc.name)}"
+                    setOnClickListener { if (!closing && docs.contains(doc)) showRenameDialog(doc) }
+                }
+                nameLabels.add(nameView to doc)
+                names.addView(nameView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (unit.size == 1) width = ViewGroup.LayoutParams.WRAP_CONTENT
+                    if (unit.size == 1) weight = 0f
+                })
+            }
+            card.addView(names, LinearLayout.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
             card.alpha = 0f // they appear with the opening animation
             cards.add(card)
             // hold a card and move it sideways to reorder the files (the tabs follow). The views keep their places
@@ -4204,6 +4232,13 @@ class MainActivity : ComponentActivity() {
             }
         }
         relayoutRow()
+        // renamed (here or anywhere): the names under the cards follow the tabs
+        onTabsRebuilt = {
+            for ((tv, doc) in nameLabels) {
+                tv.text = baseName(doc.name)
+                tv.contentDescription = "Rename ${baseName(doc.name)}"
+            }
+        }
         stage.addView(root, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         overviewView = root
 
@@ -4252,6 +4287,7 @@ class MainActivity : ComponentActivity() {
             if (closing) return@close
             closing = true
             overviewView = null
+            onTabsRebuilt = null
             if (chosen in units.indices && (units[chosen].none { it === active } || homeView != null) && docs.contains(units[chosen][0])) {
                 activate(units[chosen][0]) // underneath, while the overview covers it
             }
