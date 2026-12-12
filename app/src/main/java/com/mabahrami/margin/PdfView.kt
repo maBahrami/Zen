@@ -1802,8 +1802,16 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         val r0 = lefts[i] + pageFullW(d, i)
         out[0] = min(0f, viewR - r0) // slide left until the right margin's edge is in view
         out[1] = max(0f, viewL - l0) // slide right until the left margin's edge is in view
-        // and further, until the page's outer edge lines up with the page next to it (below, or above for the last)
-        val j = if (i + 1 < d.pageCount) i + 1 else i - 1
+        // and further, until the page's outer edge lines up with the page next to it: the narrower of the pages
+        // just above and below (so a wide landscape neighbour doesn't let it slide farther than a portrait one)
+        val below = if (i + 1 < d.pageCount) i + 1 else -1
+        val above = if (i - 1 >= 0) i - 1 else -1
+        val j = when {
+            below < 0 -> above
+            above < 0 -> below
+            d.pages[above].w < d.pages[below].w -> above
+            else -> below
+        }
         if (j in 0 until d.pageCount) {
             val nl = lefts[j] + mlOf(d, j)            // the neighbour's own page, without its margins
             val nr = nl + d.pages[j].w
