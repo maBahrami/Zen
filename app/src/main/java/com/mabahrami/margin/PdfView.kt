@@ -1765,10 +1765,32 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
     }
 
     private fun clamp(d: Doc) {
-        val cw = contentW * d.scale
-        val ch = contentH * d.scale
-        d.tx = if (cw + 2 * edgePx <= width) (width - cw) / 2f else d.tx.coerceIn(width - cw - edgePx, edgePx)
+        val s = d.scale
+        val ch = contentH * s
         d.ty = if (ch + topPx + edgePx <= height) topPx else d.ty.coerceIn(height - ch - edgePx, topPx)
+        // sideways: only as far as the pages on screen reach, so narrow pages that fit don't drift just because
+        // a wider page (a landscape one) is somewhere else in the document
+        var minL = 0f
+        var maxR = contentW
+        val n = min(d.pageCount, min(tops.size, lefts.size))
+        if (n > 0 && s > 0f) {
+            val visTop = -d.ty / s
+            val visBottom = (height - d.ty) / s
+            var l = Float.MAX_VALUE
+            var r = -Float.MAX_VALUE
+            for (i in 0 until n) {
+                val top = tops[i]
+                if (top > visBottom) break
+                if (top + d.pages[i].h < visTop) continue
+                val pl0 = lefts[i] + mlOf(d, i)
+                l = min(l, pl0)
+                r = max(r, pl0 + d.pages[i].w)
+            }
+            if (r > l) { minL = l; maxR = r }
+        }
+        val cw = (maxR - minL) * s
+        d.tx = if (cw + 2 * edgePx <= width) (width - cw) / 2f - minL * s
+        else d.tx.coerceIn(width - maxR * s - edgePx, edgePx - minL * s)
     }
 
     /** How far page [i] may slide (document units) so its margins can be reached; [0, 0] = no sliding. */
