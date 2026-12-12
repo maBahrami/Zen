@@ -1784,6 +1784,17 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         if (!floatLayout || i !in 0 until d.pageCount || d.scale <= 0f) return
         // no margins and no wider than the others: stays centred
         if (pageFullW(d, i) <= d.pages[i].w + 0.01f && d.pages[i].w <= contentW + 0.01f) return
+        // the whole page (with its margins) fits on screen at this zoom: it doesn't slide; it only sits as far
+        // over as needed to be wholly on screen (a wide margin on one side would otherwise stick out)
+        if (pageFullW(d, i) * d.scale <= width - 2 * edgePx + 0.5f) {
+            val vl = (edgePx - d.tx) / d.scale
+            val vr = (width - edgePx - d.tx) / d.scale
+            val l0 = lefts[i]
+            val r0 = lefts[i] + pageFullW(d, i)
+            val fix = if (l0 < vl) vl - l0 else if (r0 > vr) vr - r0 else 0f
+            out[0] = fix; out[1] = fix
+            return
+        }
         val viewL = (edgePx - d.tx) / d.scale
         val viewR = (width - edgePx - d.tx) / d.scale
         val l0 = lefts[i]
@@ -1817,12 +1828,14 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         val visTop = -d.ty / d.scale
         val visBottom = (height - d.ty) / d.scale
         for (i in shifts.indices) {
-            if (shifts[i] == 0f) continue
             val top = tops[i]
             val bottom = top + d.pages[i].h
-            if ((bottom < visTop || top > visBottom) && i != slidePage) {
-                shifts[i] = 0f
-            } else {
+            val off = bottom < visTop || top > visBottom
+            if (off) {
+                if (shifts[i] != 0f && i != slidePage) shifts[i] = 0f
+            } else if (shifts[i] != 0f || d.pages[i].w > contentW + 0.01f || pageFullW(d, i) > d.pages[i].w + 0.01f) {
+                // on screen (pages that can slide only): within their limits, which also puts a page that fits
+                // wholly on screen
                 slideLimits(d, i, slideRange)
                 shifts[i] = shifts[i].coerceIn(slideRange[0], slideRange[1])
             }
