@@ -1014,13 +1014,16 @@ class MainActivity : ComponentActivity() {
         updateButtons()
     }
 
+    /** The pen's icon with its line style under it (solid, wavy, dashed or dotted). */
+    private fun penIcon(): Int = when (pdfView.penStyle) {
+        LINE_DASHED -> R.drawable.ic_pen_dashed
+        LINE_DOTTED -> R.drawable.ic_pen_dotted
+        LINE_WAVY -> R.drawable.ic_pen_wavy
+        else -> R.drawable.ic_pen_solid
+    }
+
     private fun refreshTool() {
-        penBtn.setImageResource(when (pdfView.penStyle) {
-            LINE_DASHED -> R.drawable.ic_pen_dashed
-            LINE_DOTTED -> R.drawable.ic_pen_dotted
-            LINE_WAVY -> R.drawable.ic_pen_wavy
-            else -> R.drawable.ic_pen
-        })
+        penBtn.setImageResource(penIcon())
         val drawing = !pdfView.eraserMode && !pdfView.lassoMode
         setToolSelected(penBtn, drawing && !hlMode)
         setToolSelected(lassoBtn, pdfView.lassoMode)
@@ -1442,7 +1445,7 @@ class MainActivity : ComponentActivity() {
         val drawing = !pdfView.eraserMode && !pdfView.lassoMode
         fun icon(res: Int) = getDrawable(res)?.mutate()
         val tools = listOf(
-            PenWheel.Item(PenWheel.TOOL, 0, icon(R.drawable.ic_pen),
+            PenWheel.Item(PenWheel.TOOL, 0, icon(penIcon()),
                 Dark.ink(prefs.getInt("color", COLORS[0])) or opaque, drawing && !hlMode),
             PenWheel.Item(PenWheel.TOOL, 1, icon(R.drawable.ic_highlighter),
                 Dark.ink(prefs.getInt("hl_color", YELLOW)) or opaque, drawing && hlMode),
