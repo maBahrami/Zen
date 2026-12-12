@@ -1784,9 +1784,10 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
         if (!floatLayout || i !in 0 until d.pageCount || d.scale <= 0f) return
         // no margins and no wider than the others: stays centred
         if (pageFullW(d, i) <= d.pages[i].w + 0.01f && d.pages[i].w <= contentW + 0.01f) return
-        // the whole page (with its margins) fits on screen at this zoom: it doesn't slide; it only sits as far
-        // over as needed to be wholly on screen (a wide margin on one side would otherwise stick out)
-        if (pageFullW(d, i) * d.scale <= width - 2 * edgePx + 0.5f) {
+        // a page wider than the others (no margins) that fits wholly on screen at this zoom doesn't slide; it only
+        // sits as far over as needed to be on screen. (Pages with margins keep sliding as before.)
+        val hasMargins = pageFullW(d, i) > d.pages[i].w + 0.01f
+        if (!hasMargins && pageFullW(d, i) * d.scale <= width - 2 * edgePx + 0.5f) {
             val vl = (edgePx - d.tx) / d.scale
             val vr = (width - edgePx - d.tx) / d.scale
             val l0 = lefts[i]
@@ -1833,7 +1834,7 @@ class PdfView(context: Context, private val renderExec: ExecutorService) : View(
             val off = bottom < visTop || top > visBottom
             if (off) {
                 if (shifts[i] != 0f && i != slidePage) shifts[i] = 0f
-            } else if (shifts[i] != 0f || d.pages[i].w > contentW + 0.01f || pageFullW(d, i) > d.pages[i].w + 0.01f) {
+            } else if (shifts[i] != 0f || d.pages[i].w > contentW + 0.01f) {
                 // on screen (pages that can slide only): within their limits, which also puts a page that fits
                 // wholly on screen
                 slideLimits(d, i, slideRange)
